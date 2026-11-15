@@ -46,8 +46,18 @@ export default async function DashboardPage() {
   return (
     <div>
       <div className="page-header">
-        <h2>Dashboard</h2>
-        <p>End-of-day performance overview for tracked equities and sector cohorts</p>
+        <h2>Market Monitor</h2>
+        <p className="last-updated-line">
+          {data.last_updated ? (
+            <>
+              Last updated at {data.last_updated}
+              {' '}
+              <span className="refresh-note">(Refreshed daily at 6:30 pm)</span>
+            </>
+          ) : (
+            'End-of-day performance overview for tracked equities and sector cohorts'
+          )}
+        </p>
       </div>
 
       {/* ── Stats Grid ────────────────────────────────────── */}

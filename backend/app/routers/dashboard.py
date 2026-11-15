@@ -9,7 +9,7 @@ multiple endpoints and stitching data together?
 This is the BFF (Backend For Frontend) pattern applied to a single endpoint.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
 
 from fastapi import APIRouter, Depends
 from sqlmodel import func, select
@@ -47,6 +47,16 @@ async def get_dashboard(
     latest_date_stmt = select(func.max(DailySnapshot.snapshot_date))
     latest_date_result = await session.exec(latest_date_stmt)
     latest_date = latest_date_result.one()
+
+    # Format last_updated timestamp for the frontend header
+    last_updated_str: str | None = None
+    if latest_date:
+        # Snapshots are captured at ~6:30 PM IST daily
+        ist = timezone(timedelta(hours=5, minutes=30))
+        last_dt = datetime.combine(latest_date, datetime.min.time()).replace(tzinfo=ist)
+        # Use 6:30 PM as the canonical update time (scheduler runs at 18:30 IST)
+        last_dt = last_dt.replace(hour=18, minute=30)
+        last_updated_str = last_dt.strftime("%d %b, %I:%M %p IST").lstrip("0").replace("AM", "am").replace("PM", "pm")
 
     top_stocks_today: list[DashboardStock] = []
     if latest_date:
@@ -216,4 +226,5 @@ async def get_dashboard(
         recent_alerts=recent_alerts,
         total_stocks_tracked=total_stocks,
         total_tags=total_tags,
+        last_updated=last_updated_str,
     )

@@ -39,3 +39,4 @@ class DashboardResponse(BaseModel):
     recent_alerts: list[DashboardAlert] = []
     total_stocks_tracked: int = 0
     total_tags: int = 0
+    last_updated: str | None = None
