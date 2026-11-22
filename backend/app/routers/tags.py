@@ -27,6 +27,7 @@ from app.schemas.tag import (
     TagStockDetail,
     TagStockItem,
 )
+from app.services.market_calendar import get_anchor_trading_date, get_expected_trading_days
 
 router = APIRouter(prefix="/api/tags", tags=["tags"])
 
@@ -43,7 +44,7 @@ async def _enrich_tags_with_metrics(
 
     # 1. Fetch stock mappings for these tags
     stock_tag_stmt = (
-        select(StockTag.tag_id, Stock.id, Stock.symbol, Stock.name)
+        select(StockTag.tag_id, Stock.id, Stock.symbol, Stock.name, Stock.return_2y)
         .join(Stock, Stock.id == StockTag.stock_id)
         .where(StockTag.tag_id.in_(tag_ids))
         .order_by(Stock.symbol)
@@ -52,9 +53,11 @@ async def _enrich_tags_with_metrics(
     stock_tag_rows = stock_tag_result.all()
 
     tag_stocks_map: dict[int, list[tuple[int, str, str]]] = defaultdict(list)
+    stock_ret_2y_map: dict[int, float | None] = {}
     all_stock_ids = set()
     for row in stock_tag_rows:
         tag_stocks_map[row[0]].append((row[1], row[2], row[3]))
+        stock_ret_2y_map[row[1]] = row[4]
         all_stock_ids.add(row[1])
 
     # 2. Fetch latest TagDailyReturns & TagWeeklyReturns if available
@@ -100,12 +103,16 @@ async def _enrich_tags_with_metrics(
                 continue
             latest_snap = snaps[0]
             ref_date = latest_snap.snapshot_date
-            valid_ltps = [s.ltp for s in snaps if s.ltp is not None]
-            max_ltp = max(valid_ltps) if valid_ltps else None
+            valid_52w_prices = [
+                s.high if s.high is not None else s.ltp for s in snaps
+                if (s.high is not None or s.ltp is not None)
+                and 0 <= (ref_date - s.snapshot_date).days <= 365
+            ]
+            max_price = max(valid_52w_prices) if valid_52w_prices else None
 
             drawdown_52w = (
-                round(((latest_snap.ltp - max_ltp) / max_ltp) * 100, 1)
-                if (latest_snap.ltp is not None and max_ltp and max_ltp > 0)
+                round(((latest_snap.ltp - max_price) / max_price) * 100, 1)
+                if (latest_snap.ltp is not None and max_price and max_price > 0)
                 else None
             )
 
@@ -117,7 +124,7 @@ async def _enrich_tags_with_metrics(
                 ]
                 if not candidates:
                     return None
-                target_d = ref_date - timedelta(days=target_days)
+                target_d = get_anchor_trading_date(ref_date, target_days)
                 candidates.sort(key=lambda s: abs((s.snapshot_date - target_d).days))
                 return candidates[0].ltp
 
@@ -136,7 +143,7 @@ async def _enrich_tags_with_metrics(
                 "ret_3m": calc_ret(get_anchor_ltp(90, 65, 115)),
                 "ret_6m": calc_ret(get_anchor_ltp(180, 140, 220)),
                 "ret_1y": calc_ret(get_anchor_ltp(365, 300, 420)),
-                "ret_2y": calc_ret(get_anchor_ltp(730, 650, 800)),
+                "ret_2y": stock_ret_2y_map.get(stock_id) if stock_ret_2y_map.get(stock_id) is not None else calc_ret(get_anchor_ltp(730, 650, 800)),
             }
 
     # 4. Construct enriched TagResponse items
@@ -180,22 +187,33 @@ async def _enrich_tags_with_metrics(
             if sm.get("ret_2y") is not None:
                 ret_2y_list.append(sm["ret_2y"])
 
-        # Advance / Decline & 1D
-        if tag_id in tag_daily_map:
-            adv_count = tag_daily_map[tag_id].advancing_count
-            dec_count = tag_daily_map[tag_id].declining_count
-            ret_1d = round(tag_daily_map[tag_id].avg_return_pct, 1)
-        else:
+        # Advance / Decline / Unchanged & 1D
+        if stock_details:
+            valid_1d = [s.change_pct for s in stock_details if s.change_pct is not None]
             adv_count = sum(1 for s in stock_details if s.change_pct is not None and s.change_pct > 0)
             dec_count = sum(1 for s in stock_details if s.change_pct is not None and s.change_pct < 0)
-            valid_1d = [s.change_pct for s in stock_details if s.change_pct is not None]
+            unc_count = sum(1 for s in stock_details if s.change_pct is not None and s.change_pct == 0)
+            # Constituents without fresh change_pct count as unchanged so adv + unc + dec == len(stock_details)
+            unc_count += sum(1 for s in stock_details if s.change_pct is None)
             ret_1d = round(mean(valid_1d), 1) if valid_1d else None
+        elif tag_id in tag_daily_map:
+            adv_count = tag_daily_map[tag_id].advancing_count
+            dec_count = tag_daily_map[tag_id].declining_count
+            unc_count = max(0, tag_daily_map[tag_id].stock_count - adv_count - dec_count)
+            ret_1d = round(tag_daily_map[tag_id].avg_return_pct, 1)
+        else:
+            adv_count = 0
+            dec_count = 0
+            unc_count = 0
+            ret_1d = None
 
         # 1W
-        if tag_id in tag_weekly_map:
+        if ret_1w_list:
+            ret_1w = round(mean(ret_1w_list), 1)
+        elif tag_id in tag_weekly_map:
             ret_1w = round(tag_weekly_map[tag_id].avg_return_pct, 1)
         else:
-            ret_1w = round(mean(ret_1w_list), 1) if ret_1w_list else None
+            ret_1w = None
 
         # Multi-period (return None when not enough data)
         ret_1m = round(mean(ret_1m_list), 1) if ret_1m_list else None
@@ -209,9 +227,10 @@ async def _enrich_tags_with_metrics(
             TagResponse(
                 id=tag_id,
                 label=label,
-                stock_count=count,
+                stock_count=len(stock_details) if stock_details else count,
                 advancing_count=adv_count,
                 declining_count=dec_count,
+                unchanged_count=unc_count,
                 drawdown_52w_high=drawdown_52w_val,
                 return_1d=ret_1d,
                 return_1w=ret_1w,
@@ -231,7 +250,7 @@ async def _enrich_tags_with_metrics(
 async def list_tags(
     session: AsyncSession = Depends(get_session),
     skip: int = Query(0, ge=0),
-    limit: int = Query(100, ge=1, le=200),
+    limit: int = Query(150, ge=1, le=500, description="Page size (up to 500)"),
 ) -> list[TagResponse]:
     """List all tags with their performance matrix and constituent stocks."""
     # Subquery: count stocks per tag.
@@ -321,6 +340,7 @@ async def get_tag_returns(
             )
         )
         data_points = points_result.one()
+        expected_days = get_expected_trading_days(row.week_start, row.week_end)
         items.append(
             TagReturnsItem(
                 week_start=row.week_start,
@@ -329,7 +349,7 @@ async def get_tag_returns(
                 median_return_pct=row.median_return_pct,
                 stock_count=row.stock_count,
                 data_points=data_points,
-                is_complete=data_points >= 5,
+                is_complete=data_points >= expected_days,
             )
         )
 

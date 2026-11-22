@@ -68,18 +68,29 @@ function filterAndSortSectors(sectors, searchQuery, activeFilter, sortKey, sortD
  */
 export default function SectorHeatmapTable({
   sectors = [],
-  title = 'Top Sectors',
-  subtitle = 'Market breadth, 52W high drawdown, and multi-period return heatmaps',
+  tags = null,
+  title = null,
+  subtitle = null,
   defaultLimit = null,
+  pageSize = 150,
   showControls = true,
   allowExpandAll = true,
+  defaultMode = 'tags',
 }) {
+  const hasBothModes = Boolean(tags !== null && sectors !== null);
+  const [activeMode, setActiveMode] = useState(hasBothModes ? defaultMode : (tags ? 'tags' : 'sectors'));
+
+  const isSectorMode = activeMode === 'sectors';
+  const activeDataset = (isSectorMode ? sectors : (tags || sectors)) || [];
+  const entityLabel = isSectorMode ? 'SECTOR' : 'TAG';
+
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState('ALL');
   const [sortKey, setSortKey] = useState('return_1d');
   const [sortDir, setSortDir] = useState('desc'); // 'asc' | 'desc'
   const [expandedSectors, setExpandedSectors] = useState(new Set());
   const [isExpandedLimit, setIsExpandedLimit] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
 
   // Toggle single sector row accordion
   const toggleRow = (tagId) => {
@@ -96,24 +107,41 @@ export default function SectorHeatmapTable({
 
   // Filtering & Sorting pipeline
   const filteredSectors = filterAndSortSectors(
-    sectors,
+    activeDataset,
     searchQuery,
     activeFilter,
     sortKey,
     sortDir
   );
 
-  // Determine pagination / row display count
-  const displayedSectors = (!defaultLimit || isExpandedLimit)
-    ? filteredSectors
-    : filteredSectors.slice(0, defaultLimit);
+  // Pagination calculation
+  const totalItems = filteredSectors.length;
+  const isPaginated = !defaultLimit && pageSize > 0 && totalItems > pageSize;
+  const totalPages = isPaginated ? Math.ceil(totalItems / pageSize) : 1;
+  const validPage = Math.min(Math.max(1, currentPage), totalPages);
+  const startIndex = isPaginated ? (validPage - 1) * pageSize : 0;
+  const endIndex = isPaginated ? Math.min(startIndex + pageSize, totalItems) : totalItems;
+
+  // Determine row display count
+  const displayedSectors = defaultLimit
+    ? (isExpandedLimit ? filteredSectors : filteredSectors.slice(0, defaultLimit))
+    : (isPaginated ? filteredSectors.slice(startIndex, endIndex) : filteredSectors);
+
+  const displayTitle = isSectorMode
+    ? 'Top Sectors'
+    : (title || (hasBothModes ? 'Top Tags' : 'Top Sectors'));
+  const displaySubtitle = subtitle || (
+    isSectorMode
+      ? `Tracking ${sectors ? sectors.length : 0} sector cohorts and constituent equities${isPaginated ? ` • Page ${validPage} of ${totalPages}` : ''}`
+      : `Market breadth, 52W high drawdown, and multi-period return heatmaps${isPaginated ? ` • Page ${validPage} of ${totalPages}` : ''}`
+  );
 
   // Expand / Collapse all visible rows
   const toggleExpandAll = () => {
     if (expandedSectors.size > 0) {
       setExpandedSectors(new Set());
     } else {
-      const allIds = new Set(filteredSectors.map((s) => s.id));
+      const allIds = new Set(displayedSectors.map((s) => s.id));
       setExpandedSectors(allIds);
     }
   };
@@ -135,8 +163,36 @@ export default function SectorHeatmapTable({
       {/* ── Table Header & Controls ───────────────────────── */}
       <div className="heatmap-header">
         <div className="heatmap-title-wrap">
-          <h3 className="heatmap-title">{title}</h3>
-          {subtitle && <p className="heatmap-subtitle">{subtitle}</p>}
+          <div className="heatmap-title-row">
+            <h3 className="heatmap-title">{displayTitle}</h3>
+            {hasBothModes && (
+              <div className="heatmap-mode-toggle">
+                <button
+                  type="button"
+                  className={`mode-toggle-btn ${activeMode === 'tags' ? 'active' : ''}`}
+                  onClick={() => {
+                    setActiveMode('tags');
+                    setCurrentPage(1);
+                    setExpandedSectors(new Set());
+                  }}
+                >
+                  🏷️ Tags ({tags ? tags.length : 0})
+                </button>
+                <button
+                  type="button"
+                  className={`mode-toggle-btn ${activeMode === 'sectors' ? 'active' : ''}`}
+                  onClick={() => {
+                    setActiveMode('sectors');
+                    setCurrentPage(1);
+                    setExpandedSectors(new Set());
+                  }}
+                >
+                  🏭 Sectors ({sectors ? sectors.length : 0})
+                </button>
+              </div>
+            )}
+          </div>
+          {displaySubtitle && <p className="heatmap-subtitle">{displaySubtitle}</p>}
         </div>
 
         {showControls && (
@@ -147,13 +203,19 @@ export default function SectorHeatmapTable({
                 type="text"
                 placeholder="Filter sector or stock..."
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setCurrentPage(1);
+                }}
                 className="heatmap-search-input"
               />
               {searchQuery && (
                 <button
                   type="button"
-                  onClick={() => setSearchQuery('')}
+                  onClick={() => {
+                    setSearchQuery('');
+                    setCurrentPage(1);
+                  }}
                   className="heatmap-search-clear"
                 >
                   ✕
@@ -165,35 +227,50 @@ export default function SectorHeatmapTable({
               <button
                 type="button"
                 className={`filter-pill ${activeFilter === 'ALL' ? 'active' : ''}`}
-                onClick={() => setActiveFilter('ALL')}
+                onClick={() => {
+                  setActiveFilter('ALL');
+                  setCurrentPage(1);
+                }}
               >
-                All ({sectors.length})
+                All ({activeDataset.length})
               </button>
               <button
                 type="button"
                 className={`filter-pill ${activeFilter === 'BULLISH' ? 'active' : ''}`}
-                onClick={() => setActiveFilter('BULLISH')}
+                onClick={() => {
+                  setActiveFilter('BULLISH');
+                  setCurrentPage(1);
+                }}
               >
                 Bullish Breadth
               </button>
               <button
                 type="button"
                 className={`filter-pill ${activeFilter === 'BEARISH' ? 'active' : ''}`}
-                onClick={() => setActiveFilter('BEARISH')}
+                onClick={() => {
+                  setActiveFilter('BEARISH');
+                  setCurrentPage(1);
+                }}
               >
                 Bearish Breadth
               </button>
               <button
                 type="button"
                 className={`filter-pill ${activeFilter === 'NEAR_HIGH' ? 'active' : ''}`}
-                onClick={() => setActiveFilter('NEAR_HIGH')}
+                onClick={() => {
+                  setActiveFilter('NEAR_HIGH');
+                  setCurrentPage(1);
+                }}
               >
                 Near 52W High
               </button>
               <button
                 type="button"
                 className={`filter-pill ${activeFilter === 'TOP_GAINERS' ? 'active' : ''}`}
-                onClick={() => setActiveFilter('TOP_GAINERS')}
+                onClick={() => {
+                  setActiveFilter('TOP_GAINERS');
+                  setCurrentPage(1);
+                }}
               >
                 1D Gainers
               </button>
@@ -218,7 +295,7 @@ export default function SectorHeatmapTable({
                   onClick={() => handleSort('label')}
                 >
                   <div className="th-content">
-                    <span>SECTOR</span>
+                    <span>{entityLabel}</span>
                     {sortKey === 'label' && (
                       <span className="sort-indicator">{sortDir === 'desc' ? '↓' : '↑'}</span>
                     )}
@@ -361,6 +438,7 @@ export default function SectorHeatmapTable({
                     ret6MStyle={ret6MStyle}
                     ret1YStyle={ret1YStyle}
                     ret2YStyle={ret2YStyle}
+                    isSectorMode={isSectorMode}
                   />
                 );
               })}
@@ -369,28 +447,59 @@ export default function SectorHeatmapTable({
         </div>
       )}
 
-      {/* ── Expand All Rows or Toggle Limit ───────────────── */}
+      {/* ── Expand All Rows or Toggle Limit / Pagination ─────── */}
       <div className="heatmap-footer">
-        {hasMoreRows && (
-          <button
-            type="button"
-            className="heatmap-expand-btn"
-            onClick={() => setIsExpandedLimit((prev) => !prev)}
-          >
-            {isExpandedLimit
-              ? `↑ Collapse to Top ${defaultLimit} Sectors`
-              : `↓ Show All ${filteredSectors.length} Sectors`}
-          </button>
-        )}
+        <div className="heatmap-footer-left">
+          {hasMoreRows && (
+            <button
+              type="button"
+              className="heatmap-expand-btn"
+              onClick={() => setIsExpandedLimit((prev) => !prev)}
+            >
+              {isExpandedLimit
+                ? `↑ Collapse to Top ${defaultLimit} ${entityLabel === 'TAG' ? 'Tags' : 'Sectors'}`
+                : `↓ Show All ${filteredSectors.length} ${entityLabel === 'TAG' ? 'Tags' : 'Sectors'}`}
+            </button>
+          )}
 
-        {allowExpandAll && displayedSectors.length > 0 && (
-          <button
-            type="button"
-            className="heatmap-accordion-all-btn"
-            onClick={toggleExpandAll}
-          >
-            {expandedSectors.size > 0 ? '− Collapse All Stocks' : '+ Expand All Stocks'}
-          </button>
+          {allowExpandAll && displayedSectors.length > 0 && (
+            <button
+              type="button"
+              className="heatmap-accordion-all-btn"
+              onClick={toggleExpandAll}
+            >
+              {expandedSectors.size > 0 ? '− Collapse All Stocks' : '+ Expand All Stocks'}
+            </button>
+          )}
+        </div>
+
+        {isPaginated && totalPages > 1 && (
+          <div className="heatmap-pagination">
+            <span className="heatmap-pagination-info">
+              Showing {startIndex + 1}–{endIndex} of {totalItems} {entityLabel === 'TAG' ? 'tags' : 'sectors'}
+            </span>
+            <button
+              type="button"
+              className="heatmap-page-btn"
+              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+              disabled={validPage === 1}
+              aria-label="Previous page"
+            >
+              ← Prev
+            </button>
+            <span className="heatmap-page-num">
+              {validPage} / {totalPages}
+            </span>
+            <button
+              type="button"
+              className="heatmap-page-btn"
+              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+              disabled={validPage === totalPages}
+              aria-label="Next page"
+            >
+              Next →
+            </button>
+          </div>
         )}
       </div>
     </div>
@@ -412,6 +521,7 @@ function RowGroup({
   ret6MStyle,
   ret1YStyle,
   ret2YStyle,
+  isSectorMode = false,
 }) {
   return (
     <>
@@ -424,11 +534,16 @@ function RowGroup({
               className="accordion-toggle-btn"
               onClick={onToggle}
               aria-label={isExpanded ? 'Collapse' : 'Expand'}
+              disabled={!sector.stocks || sector.stocks.length === 0}
+              style={{
+                opacity: (!sector.stocks || sector.stocks.length === 0) ? 0.35 : 1,
+                cursor: (!sector.stocks || sector.stocks.length === 0) ? 'default' : 'pointer',
+              }}
             >
               {isExpanded ? '−' : '+'}
             </button>
             <Link
-              href={`/tags/${encodeURIComponent(sector.label)}`}
+              href={isSectorMode ? `/stocks?sector=${encodeURIComponent(sector.label)}` : `/tags/${encodeURIComponent(sector.label)}`}
               className="sector-name-link"
             >
               <span className="sector-title">{sector.label}</span>
@@ -441,6 +556,7 @@ function RowGroup({
           <AdvanceDeclineBar
             advancing={sector.advancing_count}
             declining={sector.declining_count}
+            unchanged={sector.unchanged_count}
             total={sector.stock_count}
           />
         </td>

@@ -4,11 +4,14 @@
  * Server Component
  */
 
+import Link from 'next/link';
 import { getDashboard, getStocks, getTags } from '@/lib/api';
 import SectorHeatmapTable from '@/components/SectorHeatmap/SectorHeatmapTable';
 import StockHeatmapTable from '@/components/SectorHeatmap/StockHeatmapTable';
+import StockLifecycleBoxes from '@/components/Dashboard/StockLifecycleBoxes';
+import { aggregateSectorsFromStocks } from '@/lib/heatmapUtils';
 
-export const dynamic = 'force-dynamic';
+export const revalidate = 60;
 
 export default async function DashboardPage() {
   let data = null;
@@ -19,8 +22,8 @@ export default async function DashboardPage() {
   try {
     const [dashboardRes, tagsRes, stocksRes] = await Promise.allSettled([
       getDashboard(),
-      getTags(0, 100),
-      getStocks(0, 100),
+      getTags(0, 200).catch(() => getTags(0, 100)),
+      getStocks(0, 500).catch(() => getStocks(0, 100)),
     ]);
 
     if (dashboardRes.status === 'fulfilled') {
@@ -42,6 +45,14 @@ export default async function DashboardPage() {
 
   if (error && !data) return <ErrorState message={error} />;
   if (!data) return null;
+
+  const sectors = aggregateSectorsFromStocks(stocks);
+
+  const topStock = data.top_stocks_this_week?.[0];
+  const hasValidReturn = Boolean(topStock?.is_complete && typeof topStock?.return_pct === 'number');
+  const returnClass = hasValidReturn
+    ? (topStock.return_pct >= 0 ? 'green' : 'red')
+    : '';
 
   return (
     <div>
@@ -67,21 +78,14 @@ export default async function DashboardPage() {
           <div className="stat-value">{data.total_stocks_tracked}</div>
         </div>
         <div className="stat-card">
-          <div className="stat-label">Active Sectors</div>
+          <div className="stat-label">Active Tags</div>
           <div className="stat-value">{data.total_tags}</div>
         </div>
         <div className="stat-card">
           <div className="stat-label">Top Return</div>
-          <div
-            className={`stat-value ${
-              data.top_stocks_this_week[0]?.is_complete &&
-              data.top_stocks_this_week[0]?.return_pct >= 0
-                ? 'green'
-                : 'red'
-            }`}
-          >
-            {data.top_stocks_this_week[0]?.is_complete
-              ? `${data.top_stocks_this_week[0].return_pct > 0 ? '+' : ''}${data.top_stocks_this_week[0].return_pct.toFixed(2)}%`
+          <div className={`stat-value ${returnClass}`.trim()}>
+            {hasValidReturn
+              ? `${topStock.return_pct > 0 ? '+' : ''}${topStock.return_pct.toFixed(2)}%`
               : '—'}
           </div>
         </div>
@@ -91,19 +95,23 @@ export default async function DashboardPage() {
         </div>
       </div>
 
-      {/* ── Top Sectors Heatmap Matrix ──────────────────────── */}
-      {tags.length > 0 && (
-        <div className="dashboard-heatmap-wrap">
-          <SectorHeatmapTable
-            sectors={tags}
-            title="Top Sectors"
-            subtitle="Market breadth, 52W high drawdown, and multi-period return heatmaps"
-            defaultLimit={8}
-            showControls={true}
-            allowExpandAll={true}
-          />
-        </div>
-      )}
+      {/* ── Stock Lifecycle: Dumped & Added Boxes ─────────── */}
+      <StockLifecycleBoxes
+        dumpedStocks={data.dumped_stocks || []}
+        addedStocks={data.recently_added_stocks || []}
+      />
+
+      {/* ── Top Tags & Sectors Heatmap Matrix ──────────────── */}
+      <div className="dashboard-heatmap-wrap">
+        <SectorHeatmapTable
+          tags={tags}
+          sectors={sectors}
+          defaultMode="tags"
+          defaultLimit={8}
+          showControls={true}
+          allowExpandAll={true}
+        />
+      </div>
 
       {/* ── Top Stocks Heatmap Matrix ───────────────────────── */}
       {stocks.length > 0 && (
@@ -134,7 +142,13 @@ export default async function DashboardPage() {
               <div className="alert-dot" />
               <div className="alert-content">
                 <div className="alert-title">
-                  <strong>{alert.stock}</strong> — {alert.alert_type.replace(/_/g, ' ')}
+                  <Link
+                    href={`/stocks/${encodeURIComponent(alert.stock)}`}
+                    className="alert-stock-link"
+                  >
+                    <strong>{alert.stock}</strong>
+                  </Link>{' '}
+                  — {alert.alert_type.replace(/_/g, ' ')}
                 </div>
                 <div className="alert-time">{alert.time}</div>
               </div>

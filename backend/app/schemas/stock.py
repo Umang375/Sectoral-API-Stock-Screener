@@ -21,6 +21,10 @@ from pydantic import BaseModel
 class SnapshotResponse(BaseModel):
     """A single daily snapshot in API responses."""
     ltp: float
+    open: float | None = None
+    high: float | None = None
+    low: float | None = None
+    close: float | None = None
     volume: int | None = None
     change_pct: float | None = None
     date: date
@@ -32,8 +36,12 @@ class StockResponse(BaseModel):
     symbol: str
     name: str
     sector: str | None = None
+    is_active: bool = True
+    last_activated_at: date | None = None
     tags: list[str] = []
     latest_snapshot: SnapshotResponse | None = None
+    high_52w: float | None = None
+    drawdown_52w_high: float | None = None
 
 
 class StockListItem(BaseModel):
@@ -41,6 +49,8 @@ class StockListItem(BaseModel):
     symbol: str
     name: str
     sector: str | None = None
+    is_active: bool = True
+
     tags: list[str] = []
     ltp: float | None = None
     change_pct: float | None = None
