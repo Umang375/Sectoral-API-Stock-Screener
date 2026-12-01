@@ -43,10 +43,8 @@ createdb sectoral_db        # or use pgAdmin / DBeaver
 ### 4. Run Migrations
 
 ```bash
-# Generate initial migration (first time only):
-alembic revision --autogenerate -m "initial tables"
-
-# Apply migrations:
+# Bootstrap the legacy SQLModel base schema, then apply versioned migrations:
+python -c "import asyncio; from app.database import init_db; asyncio.run(init_db())"
 alembic upgrade head
 ```
 
@@ -73,6 +71,49 @@ curl -X POST http://localhost:8000/api/screeners \
 ```bash
 python smoke_test.py
 ```
+
+## Candidate Intelligence
+
+Candidate intelligence keeps screener evidence, daily prices, forecasts, and
+published scores separate so a historical Yahoo price cannot be mistaken for a
+real Chartink selection.
+
+After applying the migration to an existing database, seed its legacy data once:
+
+```bash
+python -m app.scripts.backfill_candidate_intelligence --dry-run
+python -m app.scripts.backfill_candidate_intelligence
+```
+
+The daily flow is:
+
+```text
+6:30 PM: run active screeners → record real signals and reference prices
+7:00 PM: refresh follow-up prices → calculate outcomes → score candidates
+```
+
+The default score is a beta-prior-smoothed historical hit rate for 1, 5, and 20
+trading-day horizons. It is an evidence measure, not a price promise.
+
+### Optional TimesFM forecasts
+
+The API starts with TimesFM disabled. To run TimesFM 2.5 in a suitably provisioned
+forecast worker, install the optional dependencies and configure the environment:
+
+```bash
+pip install -r requirements-timesfm.txt
+# Set TIMESFM_ENABLED=true only after the worker runtime is prepared.
+```
+
+TimesFM forecasts are stored with model/version/quantile metadata. They do not
+change the published probability unless `TIMESFM_EXPERIMENTAL_BLEND_ENABLED=true`;
+production should replace this temporary blend with an out-of-sample calibrated
+model. See the TimesFM weight licence before selecting a production deployment.
+
+Useful endpoints:
+
+- `GET /api/intelligence/candidates?horizon=5`
+- `GET /api/intelligence/screeners/{id}/performance?horizon=5`
 
 ## Deploy to Render
 
@@ -102,6 +143,8 @@ backend/app/
 ├── services/           # Business logic (thick)
 │   ├── chartlink_scraper.py   # POST simulation + CSV fallback
 │   ├── gemini_tagger.py       # Cache-aside tagging
+│   ├── candidate_intelligence.py # Signals, outcomes, confidence scores
+│   ├── forecasting.py         # Optional TimesFM provider adapter
 │   ├── returns_calculator.py  # Weekly batch computation
 │   ├── scheduler.py           # APScheduler cron jobs
 │   └── webhook_handler.py     # Intraday alert handler

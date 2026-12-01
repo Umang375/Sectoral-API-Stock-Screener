@@ -13,8 +13,8 @@ from sqlmodel import func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.database import async_session_factory
-from app.models.screener import Screener
-from app.models.stock import DailySnapshot, Stock
+from app.models.intelligence import MarketPrice
+from app.models.stock import Stock
 from app.services.history_fetcher import HistoryFetcher
 
 logging.basicConfig(
@@ -30,17 +30,11 @@ async def run_history_backfill(
     dry_run: bool = False,
     range_str: str = "2y",
 ) -> None:
-    """Identify stocks lacking historical snapshots and backfill their 2-year history."""
+    """Identify stocks lacking canonical prices and backfill their 2-year history."""
     fetcher = HistoryFetcher()
 
     async with async_session_factory() as session:
-        # Default screener for provenance
-        screener_stmt = select(Screener).limit(1)
-        screener_res = await session.exec(screener_stmt)
-        screener = screener_res.first()
-        screener_id = screener.id if screener else 1
-
-        # Query all stocks with their current snapshot count
+        # Query all stocks with their current canonical price count.
         stmt = select(Stock).order_by(Stock.id)
         result = await session.exec(stmt)
         all_stocks = list(result.all())
@@ -49,11 +43,11 @@ async def run_history_backfill(
             logger.info("No stocks found in the database. Exiting.")
             return
 
-        # Check snapshot counts
+        # Check market-price counts.
         stocks_to_backfill: list[Stock] = []
         for stock in all_stocks:
-            cnt_stmt = select(func.count(DailySnapshot.id)).where(
-                DailySnapshot.stock_id == stock.id
+            cnt_stmt = select(func.count(MarketPrice.id)).where(
+                MarketPrice.stock_id == stock.id
             )
             count = (await session.exec(cnt_stmt)).one()
             if count < min_snapshots:
@@ -63,7 +57,7 @@ async def run_history_backfill(
             stocks_to_backfill = stocks_to_backfill[:limit]
 
         logger.info(
-            "Found %d total stocks. Targets needing historical backfill: %d (threshold < %d, dry_run=%s)",
+            "Found %d total stocks. Targets needing price backfill: %d (threshold < %d, dry_run=%s)",
             len(all_stocks),
             len(stocks_to_backfill),
             min_snapshots,
@@ -71,7 +65,7 @@ async def run_history_backfill(
         )
 
         if not stocks_to_backfill:
-            logger.info("All stocks already have historical snapshots. Nothing to do.")
+            logger.info("All stocks already have historical prices. Nothing to do.")
             return
 
         if dry_run:
@@ -96,7 +90,6 @@ async def run_history_backfill(
                 added = await fetcher.backfill_stock(
                     stock_id=stock.id,
                     symbol=stock.symbol,
-                    screener_id=screener_id,
                     session=session,
                     range_str=range_str,
                 )

@@ -234,6 +234,53 @@
   margin-bottom: $space-8;
 }
 
+// Screener candidate intelligence
+.candidate-card { overflow: hidden; }
+.candidate-header { align-items: flex-start; }
+.candidate-subtitle,
+.candidate-disclosure,
+.candidate-table td span,
+.candidate-muted {
+  display: block;
+  color: $text-muted;
+  font-size: 0.72rem;
+  margin-top: $space-1;
+}
+.candidate-disclosure {
+  border: 1px solid rgba(251, 191, 36, 0.28);
+  border-radius: $radius-sm;
+  color: $yellow;
+  margin: 0;
+  padding: 4px 8px;
+  white-space: nowrap;
+}
+.candidate-table-wrap { overflow-x: auto; }
+.candidate-table {
+  border-collapse: collapse;
+  width: 100%;
+  th, td {
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    padding: $space-3 $space-4;
+    text-align: left;
+    vertical-align: top;
+  }
+  th {
+    color: $text-muted;
+    font-size: 0.68rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+  td { font-size: 0.82rem; }
+  td strong { font-family: $font-mono; }
+}
+.candidate-score, .candidate-positive { color: $green; }
+.candidate-negative { color: $red; }
+.candidate-empty { color: $text-muted; font-size: 0.85rem; padding: $space-6; }
+@media (max-width: 720px) {
+  .candidate-table th, .candidate-table td { min-width: 130px; }
+}
+
 // Stock Lifecycle Grid (Dumped & Added Boxes)
 .lifecycle-grid {
   display: grid;

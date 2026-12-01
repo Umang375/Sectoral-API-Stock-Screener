@@ -18,7 +18,7 @@ from app.config import get_settings
 from app.database import init_db
 from app.redis_client import close_redis, get_redis
 from app.services.scheduler import backfill_derived_returns, register_jobs, scheduler
-from app.routers import stocks, tags, screeners, dashboard, webhooks
+from app.routers import dashboard, intelligence, screeners, stocks, tags, webhooks
 from app.utils.logging_config import setup_logging
 
 # Configure logging before anything else.
@@ -87,6 +87,7 @@ app.include_router(stocks.router)
 app.include_router(tags.router)
 app.include_router(screeners.router)
 app.include_router(dashboard.router)
+app.include_router(intelligence.router)
 app.include_router(webhooks.router)
 
 

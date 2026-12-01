@@ -5,7 +5,7 @@
  */
 
 import Link from 'next/link';
-import { getDashboard, getStocks, getTags } from '@/lib/api';
+import { getCandidates, getDashboard, getStocks, getTags } from '@/lib/api';
 import SectorHeatmapTable from '@/components/SectorHeatmap/SectorHeatmapTable';
 import StockHeatmapTable from '@/components/SectorHeatmap/StockHeatmapTable';
 import StockLifecycleBoxes from '@/components/Dashboard/StockLifecycleBoxes';
@@ -17,13 +17,15 @@ export default async function DashboardPage() {
   let data = null;
   let tags = [];
   let stocks = [];
+  let candidates = [];
   let error = null;
 
   try {
-    const [dashboardRes, tagsRes, stocksRes] = await Promise.allSettled([
+    const [dashboardRes, tagsRes, stocksRes, candidatesRes] = await Promise.allSettled([
       getDashboard(),
       getTags(0, 200).catch(() => getTags(0, 100)),
       getStocks(0, 500).catch(() => getStocks(0, 100)),
+      getCandidates(5, 10),
     ]);
 
     if (dashboardRes.status === 'fulfilled') {
@@ -38,6 +40,10 @@ export default async function DashboardPage() {
 
     if (stocksRes.status === 'fulfilled') {
       stocks = stocksRes.value || [];
+    }
+
+    if (candidatesRes.status === 'fulfilled') {
+      candidates = candidatesRes.value || [];
     }
   } catch (err) {
     error = err.message;
@@ -100,6 +106,69 @@ export default async function DashboardPage() {
         dumpedStocks={data.dumped_stocks || []}
         addedStocks={data.recently_added_stocks || []}
       />
+
+      {/* ── Screener Candidate Intelligence ──────────────── */}
+      <div className="card card-mb candidate-card">
+        <div className="card-header candidate-header">
+          <div>
+            <span className="card-title">🎯 Screener Candidates</span>
+            <p className="candidate-subtitle">
+              Historical 5-day evidence, with TimesFM shown only when configured and validated.
+            </p>
+          </div>
+          <span className="candidate-disclosure">Not investment advice</span>
+        </div>
+        {candidates.length === 0 ? (
+          <div className="candidate-empty">
+            Candidates appear after an active screener run produces a scored signal.
+          </div>
+        ) : (
+          <div className="candidate-table-wrap">
+            <table className="candidate-table">
+              <thead>
+                <tr>
+                  <th>Stock</th>
+                  <th>Screener</th>
+                  <th>Historical evidence</th>
+                  <th>Score</th>
+                  <th>Forecast</th>
+                </tr>
+              </thead>
+              <tbody>
+                {candidates.map((candidate) => (
+                  <tr key={`${candidate.screener_id}-${candidate.symbol}-${candidate.signal_date}`}>
+                    <td>
+                      <strong>{candidate.symbol}</strong>
+                      <span>{candidate.name}</span>
+                    </td>
+                    <td>{candidate.screener_name}</td>
+                    <td>
+                      {candidate.historical_probability_pct.toFixed(1)}% hit rate
+                      <span>{candidate.historical_sample_size} completed signals</span>
+                    </td>
+                    <td>
+                      <strong className="candidate-score">{candidate.final_probability_pct.toFixed(1)}%</strong>
+                      <span>{candidate.horizon_trading_days}-day estimated upside</span>
+                    </td>
+                    <td>
+                      {candidate.predicted_return_pct == null ? (
+                        <span className="candidate-muted">Historical score only</span>
+                      ) : (
+                        <>
+                          <strong className={candidate.predicted_return_pct >= 0 ? 'candidate-positive' : 'candidate-negative'}>
+                            {candidate.predicted_return_pct >= 0 ? '+' : ''}{candidate.predicted_return_pct.toFixed(2)}%
+                          </strong>
+                          <span>{candidate.status.replace(/_/g, ' ')}</span>
+                        </>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
 
       {/* ── Top Tags & Sectors Heatmap Matrix ──────────────── */}
       <div className="dashboard-heatmap-wrap">

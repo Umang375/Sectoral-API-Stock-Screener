@@ -47,6 +47,10 @@ export async function getDashboard() {
   return apiFetch('/api/dashboard', { revalidate: 60 });
 }
 
+export async function getCandidates(horizon = 5, limit = 10) {
+  return apiFetch(`/api/intelligence/candidates?horizon=${horizon}&limit=${limit}`, { revalidate: 300 });
+}
+
 export async function getStocks(skip = 0, limit = 150) {
   return apiFetch(`/api/stocks?skip=${skip}&limit=${limit}`, { revalidate: 300 });
 }

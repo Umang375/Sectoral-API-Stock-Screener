@@ -16,6 +16,7 @@ from sqlmodel import func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.database import get_session
+from app.models.intelligence import MarketPrice
 from app.models.returns import TagDailyReturns, TagWeeklyReturns, WeeklyReturns
 from app.models.stock import DailySnapshot, Stock
 from app.models.tag import StockTag, Tag
@@ -114,10 +115,10 @@ async def get_dashboard(
         tag_result = await session.exec(tag_stmt)
         tags = list(tag_result.all())
 
-        points_stmt = select(func.count(func.distinct(DailySnapshot.snapshot_date))).where(
-            DailySnapshot.stock_id == row[1],
-            DailySnapshot.snapshot_date >= row[3],
-            DailySnapshot.snapshot_date <= row[4],
+        points_stmt = select(func.count(func.distinct(MarketPrice.price_date))).where(
+            MarketPrice.stock_id == row[1],
+            MarketPrice.price_date >= row[3],
+            MarketPrice.price_date <= row[4],
         )
         points_result = await session.exec(points_stmt)
         data_points = points_result.one()
@@ -156,12 +157,12 @@ async def get_dashboard(
     top_tags = []
     for row in top_tags_rows:
         points_stmt = (
-            select(func.count(func.distinct(DailySnapshot.snapshot_date)))
-            .join(StockTag, StockTag.stock_id == DailySnapshot.stock_id)
+            select(func.count(func.distinct(MarketPrice.price_date)))
+            .join(StockTag, StockTag.stock_id == MarketPrice.stock_id)
             .where(
                 StockTag.tag_id == row[1],
-                DailySnapshot.snapshot_date >= row[4],
-                DailySnapshot.snapshot_date <= row[5],
+                MarketPrice.price_date >= row[4],
+                MarketPrice.price_date <= row[5],
             )
         )
         points_result = await session.exec(points_stmt)

@@ -70,6 +70,24 @@ class Settings(BaseSettings):
     TAG_CHANGE_THRESHOLD: float = 0.05  # 5 % — triggers a re-tag
     SNAPSHOT_RETENTION_DAYS: int = 365  # 1 year retention policy for daily snapshots and charts
 
+    # ── Candidate intelligence ──────────────────────────────────────────
+    # A stock must be absent this long before a new screener campaign is
+    # counted. This prevents a daily repeat from inflating hit-rate evidence.
+    SIGNAL_REENTRY_GAP_DAYS: int = 5
+    CONFIDENCE_BASE_RATE: float = 0.5
+    CONFIDENCE_PRIOR_STRENGTH: int = 20
+    MARKET_PRICE_REFRESH_BATCH_SIZE: int = 100
+
+    # TimesFM is intentionally opt-in. Loading a foundation model in the API
+    # process has material memory and deployment implications, so production
+    # must explicitly configure its forecast runtime before enabling it.
+    TIMESFM_ENABLED: bool = False
+    TIMESFM_MODEL_ID: str = "google/timesfm-2.5-200m-pytorch"
+    TIMESFM_CONTEXT_LENGTH: int = 252
+    TIMESFM_MIN_CONTEXT: int = 60
+    TIMESFM_EXPERIMENTAL_BLEND_ENABLED: bool = False
+    TIMESFM_EXPERIMENTAL_BLEND_WEIGHT: float = 0.25
+
     def model_post_init(self, __context: object) -> None:
         """Fix DATABASE_URL scheme for Render compatibility.
 

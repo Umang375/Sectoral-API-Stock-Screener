@@ -14,6 +14,7 @@ from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.database import async_session_factory
+from app.models.intelligence import MarketPrice
 from app.models.stock import DailySnapshot, Stock
 
 logger = logging.getLogger(__name__)
@@ -173,15 +174,36 @@ class HistoryFetcher:
         cutoff_1y = date.today() - timedelta(days=365)
         filtered_points = [pt for pt in points if pt["date"] >= cutoff_1y]
 
-        # Query existing snapshots to update flat legacy rows and avoid duplicates
+        # Query existing snapshots to update flat legacy rows and avoid duplicates.
+        # MarketPrice is maintained separately so historical Yahoo data can
+        # measure a screener signal without masquerading as a screener result.
         existing_stmt = select(DailySnapshot).where(
             DailySnapshot.stock_id == stock_id
         )
         existing_res = await session.exec(existing_stmt)
         existing_map = {s.snapshot_date: s for s in existing_res.all()}
+        market_price_stmt = select(MarketPrice.price_date).where(
+            MarketPrice.stock_id == stock_id
+        )
+        market_price_res = await session.exec(market_price_stmt)
+        market_price_dates = set(market_price_res.all())
 
         new_snapshots: list[DailySnapshot] = []
+        new_market_prices: list[MarketPrice] = []
         updated_count = 0
+
+        for pt in points:
+            if pt["date"] not in market_price_dates:
+                new_market_prices.append(
+                    MarketPrice(
+                        stock_id=stock_id,
+                        price_date=pt["date"],
+                        close=pt.get("close", pt["ltp"]),
+                        volume=pt["volume"],
+                        change_pct=pt["change_pct"],
+                        source="yahoo_finance",
+                    )
+                )
 
         for pt in filtered_points:
             d = pt["date"]
@@ -219,11 +241,14 @@ class HistoryFetcher:
         try:
             if new_snapshots:
                 session.add_all(new_snapshots)
-            if new_snapshots or updated_count > 0 or stock_updated:
+            if new_market_prices:
+                session.add_all(new_market_prices)
+            if new_snapshots or new_market_prices or updated_count > 0 or stock_updated:
                 await session.commit()
                 logger.info(
-                    "Backfilled %d new and updated %d existing snapshots for %s (stock_id=%d, return_2y=%s%%)",
+                    "Backfilled %d snapshots, %d market prices, and updated %d snapshots for %s (stock_id=%d, return_2y=%s%%)",
                     len(new_snapshots),
+                    len(new_market_prices),
                     updated_count,
                     symbol,
                     stock_id,
@@ -234,7 +259,7 @@ class HistoryFetcher:
             logger.exception("Failed to commit backfill for %s", symbol)
             raise
 
-        return len(new_snapshots) + updated_count
+        return len(new_snapshots) + len(new_market_prices) + updated_count
 
 
 async def backfill_stocks_in_background(

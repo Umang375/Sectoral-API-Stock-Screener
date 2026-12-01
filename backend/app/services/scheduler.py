@@ -38,6 +38,7 @@ from app.models.screener import Screener
 from app.models.stock import DailySnapshot, Stock
 from app.redis_client import get_redis
 from app.services.chartlink_scraper import ChartlinkScraper
+from app.services.candidate_intelligence import CandidateIntelligenceService
 from app.services.gemini_tagger import GeminiTagger
 from app.services.history_fetcher import backfill_stocks_in_background
 from app.services.market_calendar import is_trading_day, sync_market_holidays_from_upstox
@@ -71,6 +72,7 @@ async def daily_screener_fetch() -> None:
     redis = await get_redis()
     rate_limiter = RateLimiter(rpm=settings.GEMINI_RPM, rpd=settings.GEMINI_RPD)
     tagger = GeminiTagger(rate_limiter=rate_limiter, redis=redis)
+    intelligence = CandidateIntelligenceService(settings=settings)
 
     try:
         async with async_session_factory() as session:
@@ -136,18 +138,37 @@ async def daily_screener_fetch() -> None:
                         existing_snap.change_pct = scraped.change_pct
                         existing_snap.raw_data = scraped.raw
                         session.add(existing_snap)
+                        snapshot = existing_snap
                     else:
-                        session.add(
-                            DailySnapshot(
-                                stock_id=stock.id,
-                                screener_id=screener_row.id,
-                                ltp=scraped.ltp,
-                                volume=scraped.volume,
-                                change_pct=scraped.change_pct,
-                                snapshot_date=today,
-                                raw_data=scraped.raw,
-                            )
+                        snapshot = DailySnapshot(
+                            stock_id=stock.id,
+                            screener_id=screener_row.id,
+                            ltp=scraped.ltp,
+                            volume=scraped.volume,
+                            change_pct=scraped.change_pct,
+                            snapshot_date=today,
+                            raw_data=scraped.raw,
                         )
+                        session.add(snapshot)
+
+                    await session.flush()
+                    await intelligence.upsert_market_price(
+                        session,
+                        stock_id=stock.id,
+                        price_date=today,
+                        close=scraped.ltp,
+                        volume=scraped.volume,
+                        change_pct=scraped.change_pct,
+                        source="chartlink",
+                    )
+                    await intelligence.record_signal(
+                        session,
+                        stock_id=stock.id,
+                        screener_id=screener_row.id,
+                        signal_date=today,
+                        reference_price=scraped.ltp,
+                        source_snapshot_id=snapshot.id,
+                    )
 
                     # Add to batch for tagging
                     stocks_info.append((stock, scraped.ltp, scraped.change_pct))
@@ -183,6 +204,9 @@ async def daily_screener_fetch() -> None:
             # Materialize end-of-day sector performance from the snapshots
             # just written. This is additive and does not alter stock data.
             await ReturnsCalculator().calculate_daily_tag_returns(session, date.today())
+            outcome_count = await intelligence.update_outcomes(session, as_of_date=date.today())
+            await session.commit()
+            logger.info("Candidate intelligence refreshed %d observed outcomes", outcome_count)
 
             # Soft-delete stocks that have not appeared in any screener for >= 21 days
             await soft_delete_inactive_stocks(session, threshold_days=21)
@@ -277,6 +301,23 @@ async def backfill_derived_returns() -> None:
         )
 
 
+async def refresh_candidate_intelligence() -> None:
+    """Refresh follow-up prices, observed outcomes, and candidate scores."""
+    today = date.today()
+    intelligence = CandidateIntelligenceService()
+    async with async_session_factory() as session:
+        prices = await intelligence.refresh_pending_market_prices(session, as_of_date=today)
+        outcomes = await intelligence.update_outcomes(session, as_of_date=today)
+        scores = await intelligence.score_active_signals(session, as_of_date=today)
+        await session.commit()
+        logger.info(
+            "Candidate intelligence refreshed: %d prices, %d outcomes, %d scores",
+            prices,
+            outcomes,
+            scores,
+        )
+
+
 async def cleanup_old_snapshots() -> None:
     """Delete daily_snapshots older than SNAPSHOT_RETENTION_DAYS.
 
@@ -327,6 +368,14 @@ def register_jobs() -> None:
 
     # Weekly returns: Monday, 7:00 AM IST
     scheduler.add_job(
+        refresh_candidate_intelligence,
+        CronTrigger(hour=19, minute=0, day_of_week="mon-fri", timezone="Asia/Kolkata"),
+        id="refresh_candidate_intelligence",
+        name="Candidate Intelligence Refresh",
+        replace_existing=True,
+    )
+
+    scheduler.add_job(
         weekly_returns_calc,
         CronTrigger(hour=7, minute=0, day_of_week="mon", timezone="Asia/Kolkata"),
         id="weekly_returns_calc",
@@ -352,4 +401,4 @@ def register_jobs() -> None:
         replace_existing=True,
     )
 
-    logger.info("Scheduled jobs registered: daily_fetch, weekly_returns, cleanup, holidays_sync")
+    logger.info("Scheduled jobs registered: daily_fetch, candidates, weekly_returns, cleanup, holidays_sync")

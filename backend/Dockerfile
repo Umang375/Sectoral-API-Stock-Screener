@@ -34,5 +34,6 @@ COPY --chown=appuser:appuser . .
 # 9. Network Port Documentation: Inform Docker that traffic arrives on port 8000
 EXPOSE 8000
 
-# 10. Startup Process: Run database migrations and launch Uvicorn ASGI server
-CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+# 10. Startup Process: bootstrap the legacy base schema, then run the first
+# Alembic revision that migrates existing price data before serving traffic.
+CMD ["sh", "-c", "python -c 'import asyncio; from app.database import init_db; asyncio.run(init_db())' && alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]

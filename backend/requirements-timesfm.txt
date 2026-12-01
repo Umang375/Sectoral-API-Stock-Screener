@@ -1,0 +1,5 @@
+# Optional forecast-worker dependencies. Do not add these to the API image
+# unless TIMESFM_ENABLED=true and the deployment has adequate memory/GPU.
+timesfm>=2.0.2
+torch>=2.5.0
+numpy>=1.26.0

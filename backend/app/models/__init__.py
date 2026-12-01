@@ -10,6 +10,13 @@ WHY import all models here?
 
 from app.models.screener import Screener  # noqa: F401
 from app.models.stock import DailySnapshot, Stock  # noqa: F401
+from app.models.intelligence import (  # noqa: F401
+    CandidateScore,
+    MarketPrice,
+    ScreenerSignal,
+    SignalOutcome,
+    StockForecast,
+)
 from app.models.tag import StockTag, Tag  # noqa: F401
 from app.models.returns import TagDailyReturns, TagWeeklyReturns, WeeklyReturns  # noqa: F401
 from app.models.webhook import WebhookAlert  # noqa: F401
