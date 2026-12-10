@@ -18,6 +18,7 @@ WHY Depends(get_session)?
 
 from collections import defaultdict
 from datetime import date, timedelta
+import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
@@ -35,6 +36,7 @@ from app.services.history_fetcher import HistoryFetcher
 from app.services.market_calendar import get_anchor_trading_date
 
 router = APIRouter(prefix="/api/stocks", tags=["stocks"])
+logger = logging.getLogger(__name__)
 
 
 class SectorSummary(BaseModel):

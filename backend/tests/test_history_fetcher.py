@@ -104,11 +104,17 @@ class TestHistoryFetcher(unittest.IsolatedAsyncioTestCase):
             session=mock_session,
         )
 
-        self.assertEqual(added_count, 2)
-        saved_snapshots = mock_session.add_all.call_args[0][0]
+        # 2 unique DailySnapshots + 2 unique MarketPrices (duplicate 2026-03-15 skipped in both)
+        self.assertEqual(added_count, 4)
+        self.assertEqual(mock_session.add_all.call_count, 2)
+        saved_snapshots = mock_session.add_all.call_args_list[0][0][0]
+        saved_market_prices = mock_session.add_all.call_args_list[1][0][0]
         self.assertEqual(len(saved_snapshots), 2)
         self.assertEqual(saved_snapshots[0].snapshot_date, date(2026, 3, 15))
         self.assertEqual(saved_snapshots[1].snapshot_date, date(2026, 3, 16))
+        self.assertEqual(len(saved_market_prices), 2)
+        self.assertEqual(saved_market_prices[0].price_date, date(2026, 3, 15))
+        self.assertEqual(saved_market_prices[1].price_date, date(2026, 3, 16))
 
     @patch("httpx.AsyncClient.get")
     async def test_fetch_history_with_ohlc(self, mock_get):

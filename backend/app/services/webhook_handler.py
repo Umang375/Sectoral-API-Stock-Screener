@@ -18,7 +18,7 @@ WHY store the full payload as JSONB?
 """
 
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -59,11 +59,13 @@ class WebhookHandler:
         triggered_at_str = payload.get("triggered_at", "")
         stock_rows = payload.get("stocks", [])
 
-        # Parse trigger time.
+        # Parse trigger time (SQLModel requires timezone-aware datetime).
         try:
             triggered_at = datetime.fromisoformat(triggered_at_str)
+            if triggered_at.tzinfo is None:
+                triggered_at = triggered_at.replace(tzinfo=timezone.utc)
         except (ValueError, TypeError):
-            triggered_at = datetime.utcnow()
+            triggered_at = datetime.now(timezone.utc)
 
         # Derive alert_type from scan name.
         alert_type = self._derive_alert_type(scan_name)

@@ -15,6 +15,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.database import async_session_factory
 from app.models.intelligence import MarketPrice
+from app.models.screener import Screener
 from app.models.stock import DailySnapshot, Stock
 
 logger = logging.getLogger(__name__)
@@ -132,14 +133,19 @@ class HistoryFetcher:
         self,
         stock_id: int,
         symbol: str,
-        screener_id: int,
         session: AsyncSession,
+        screener_id: int | None = None,
         range_str: str = "2y",
     ) -> int:
         """Fetch history, compute 2-year return, and insert 1-year DailySnapshot records."""
         points = await self.fetch_history(symbol, range_str=range_str)
         if not points:
             return 0
+
+        resolved_screener_id = screener_id
+        if resolved_screener_id is None:
+            screener_stmt = select(Screener.id).order_by(Screener.id.asc()).limit(1)
+            resolved_screener_id = (await session.exec(screener_stmt)).first()
 
         # Compute 2Y return with respect to latest 1D date if 2y data is available
         ret_2y: float | None = None
@@ -194,6 +200,7 @@ class HistoryFetcher:
 
         for pt in points:
             if pt["date"] not in market_price_dates:
+                market_price_dates.add(pt["date"])
                 new_market_prices.append(
                     MarketPrice(
                         stock_id=stock_id,
@@ -221,22 +228,23 @@ class HistoryFetcher:
                 continue
 
             existing_map[d] = None
-            new_snapshots.append(
-                DailySnapshot(
-                    stock_id=stock_id,
-                    screener_id=screener_id,
-                    ltp=pt["ltp"],
-                    open=pt.get("open", pt["ltp"]),
-                    high=pt.get("high", pt["ltp"]),
-                    low=pt.get("low", pt["ltp"]),
-                    close=pt.get("close", pt["ltp"]),
-                    volume=pt["volume"],
-                    change_pct=pt["change_pct"],
-                    snapshot_date=pt["date"],
-                    raw_data={"source": "yahoo_finance_backfill"},
-                    created_at=datetime.now(timezone.utc),
+            if resolved_screener_id is not None:
+                new_snapshots.append(
+                    DailySnapshot(
+                        stock_id=stock_id,
+                        screener_id=resolved_screener_id,
+                        ltp=pt["ltp"],
+                        open=pt.get("open", pt["ltp"]),
+                        high=pt.get("high", pt["ltp"]),
+                        low=pt.get("low", pt["ltp"]),
+                        close=pt.get("close", pt["ltp"]),
+                        volume=pt["volume"],
+                        change_pct=pt.get("change_pct"),
+                        snapshot_date=pt["date"],
+                        raw_data={"source": "yahoo_finance_backfill"},
+                        created_at=datetime.now(timezone.utc),
+                    )
                 )
-            )
 
         try:
             if new_snapshots:

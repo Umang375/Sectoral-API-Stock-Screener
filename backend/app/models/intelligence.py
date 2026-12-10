@@ -11,10 +11,15 @@ Keeping those facts separate prevents a historical-price backfill from being
 mistaken for a signal and lets us measure predictions without look-ahead bias.
 """
 
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 
 from sqlalchemy import UniqueConstraint
 from sqlmodel import Field, SQLModel
+
+
+def _utc_now() -> datetime:
+    """Return a timezone-aware UTC timestamp required by SQLModel DateTime fields."""
+    return datetime.now(timezone.utc)
 
 
 class MarketPrice(SQLModel, table=True):
@@ -32,7 +37,7 @@ class MarketPrice(SQLModel, table=True):
     volume: int | None = Field(default=None)
     change_pct: float | None = Field(default=None)
     source: str = Field(default="yahoo_finance", max_length=50)
-    captured_at: datetime = Field(default_factory=datetime.utcnow)
+    captured_at: datetime = Field(default_factory=_utc_now)
 
 
 class ScreenerSignal(SQLModel, table=True):
@@ -62,7 +67,7 @@ class ScreenerSignal(SQLModel, table=True):
     signal_date: date = Field(index=True)
     last_seen_date: date = Field(index=True)
     reference_price: float = Field(description="Price visible when the signal was created")
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=_utc_now)
 
 
 class SignalOutcome(SQLModel, table=True):
@@ -83,7 +88,7 @@ class SignalOutcome(SQLModel, table=True):
     return_pct: float
     is_positive: bool
     benchmark_return_pct: float | None = Field(default=None)
-    calculated_at: datetime = Field(default_factory=datetime.utcnow)
+    calculated_at: datetime = Field(default_factory=_utc_now)
 
 
 class StockForecast(SQLModel, table=True):
@@ -111,7 +116,7 @@ class StockForecast(SQLModel, table=True):
     q10_return_pct: float | None = Field(default=None)
     q50_return_pct: float | None = Field(default=None)
     q90_return_pct: float | None = Field(default=None)
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=_utc_now)
 
 
 class CandidateScore(SQLModel, table=True):
@@ -142,4 +147,4 @@ class CandidateScore(SQLModel, table=True):
         max_length=50,
         description="historical_only, forecast_unvalidated, or experimental_blend",
     )
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=_utc_now)

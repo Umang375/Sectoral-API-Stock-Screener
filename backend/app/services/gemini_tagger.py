@@ -230,6 +230,10 @@ class GeminiTagger:
                 stocks_info=batch,
                 screener_name=screener_name,
             )
+            if not batch_results:
+                # Skip DB/Redis writes on transient API failure so fallback sectors
+                # are not persisted or cached over real classifications.
+                continue
 
             # ── Save to DB + Redis ───────────────────────────────────────────
             for stock, _, _ in batch:
@@ -281,15 +285,8 @@ class GeminiTagger:
             raw_text = response.text.strip()
             return self._parse_tags_batch(raw_text, [s[0] for s in stocks_info])
         except Exception:
-            logger.exception("Gemini batch API call failed")
-            result: dict[str, dict[str, Any]] = {}
-            for stock, _, _ in stocks_info:
-                sec = normalize_sector(stock.sector)
-                result[stock.symbol] = {
-                    "sector": sec,
-                    "tags": [sec.lower()],
-                }
-            return result
+            logger.exception("Gemini batch API call failed; skipping cache/DB update for retry")
+            return {}
 
     @staticmethod
     def _parse_tags_batch(
