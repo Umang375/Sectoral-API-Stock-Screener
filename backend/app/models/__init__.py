@@ -16,8 +16,9 @@ from app.models.intelligence import (  # noqa: F401
     ScreenerSignal,
     SignalOutcome,
     StockForecast,
+    TagForecast,
 )
-from app.models.tag import StockTag, Tag  # noqa: F401
+from app.models.tag import StockTag, Tag, TagState  # noqa: F401
 from app.models.returns import TagDailyReturns, TagWeeklyReturns, WeeklyReturns  # noqa: F401
 from app.models.webhook import WebhookAlert  # noqa: F401
 from app.models.calendar import MarketHoliday  # noqa: F401

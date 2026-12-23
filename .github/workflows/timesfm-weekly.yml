@@ -1,0 +1,100 @@
+name: Weekly TimesFM tag forecasts
+
+on:
+  schedule:
+    - cron: '15 14 * * 1-5' # 19:45 Asia/Kolkata
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Dry run uses the latest eligible close. Smoke uses synthetic data only.
+        type: choice
+        options: [dry-run, smoke, publish]
+        default: dry-run
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: timesfm-weekly
+  cancel-in-progress: false
+
+jobs:
+  forecast:
+    if: >-
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'schedule' && vars.TIMESFM_WEEKLY_ENABLED == 'true'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    environment: ${{ inputs.mode == 'smoke' && 'timesfm-smoke' || 'timesfm-production' }}
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      RUN_MODE: ${{ inputs.mode }}
+      PUBLISH: ${{ github.event_name == 'schedule' || inputs.mode == 'publish' }}
+      PIP_NO_CACHE_DIR: '1'
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      HF_HUB_DISABLE_PROGRESS_BARS: '1'
+      OMP_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Create private temporary directory
+        run: |
+          umask 077
+          work=$(mktemp -d "$RUNNER_TEMP/timesfm.XXXXXXXX")
+          echo "TIMESFM_WORKDIR=$work" >> "$GITHUB_ENV"
+          echo "HF_HOME=$work/hf" >> "$GITHUB_ENV"
+
+      - name: Check close and prepare series
+        if: inputs.mode != 'smoke'
+        env:
+          FORECAST_API_URL: ${{ vars.FORECAST_API_URL }}
+          FORECAST_WORKER_TOKEN: ${{ secrets.FORECAST_WORKER_TOKEN }}
+        run: |
+          flags=()
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then flags+=(--retry); fi
+          python3.12 -m scripts.timesfm_worker prepare "${flags[@]}"
+
+      - name: Install CPU runtime only for eligible work or synthetic smoke test
+        run: |
+          if [[ "$RUN_MODE" != smoke && ! -f "$TIMESFM_WORKDIR/inputs.json" ]]; then exit 0; fi
+          python3.12 -m venv "$TIMESFM_WORKDIR/venv"
+          py="$TIMESFM_WORKDIR/venv/bin/python"
+          "$py" -m pip install --index-url https://download.pytorch.org/whl/cpu 'torch==2.10.0+cpu'
+          "$py" -m pip install -r requirements-timesfm.txt
+          "$py" -m pip check
+
+      - name: Measure CPU inference
+        run: |
+          py="$TIMESFM_WORKDIR/venv/bin/python"
+          if [[ "$RUN_MODE" == smoke ]]; then
+            args=(smoke)
+          elif [[ -f "$TIMESFM_WORKDIR/inputs.json" ]]; then
+            args=(infer)
+            if [[ "$PUBLISH" == true ]]; then args+=(--publish); fi
+          else
+            exit 0
+          fi
+          /usr/bin/time -f 'inference_s=%e peak_rss_kib=%M' "$py" -m scripts.timesfm_worker "${args[@]}"
+
+      - name: Submit validated predictions
+        if: env.PUBLISH == 'true'
+        env:
+          FORECAST_API_URL: ${{ vars.FORECAST_API_URL }}
+          FORECAST_WORKER_TOKEN: ${{ secrets.FORECAST_WORKER_TOKEN }}
+        run: |
+          if [[ -f "$TIMESFM_WORKDIR/inputs.json" ]]; then
+            python3.12 -m scripts.timesfm_worker submit --publish
+          fi
+
+      - name: Discard temporary inputs and model
+        if: always()
+        run: |
+          if [[ "${TIMESFM_WORKDIR:-}" == "$RUNNER_TEMP"/timesfm.* ]]; then
+            rm -rf -- "$TIMESFM_WORKDIR"
+          fi

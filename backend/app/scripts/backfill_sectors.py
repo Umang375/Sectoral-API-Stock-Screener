@@ -16,7 +16,7 @@ from app.config import get_settings
 from app.constants.sectors import PREDEFINED_SECTORS
 from app.database import async_session_factory
 from app.models.screener import Screener
-from app.models.stock import DailySnapshot, Stock
+from app.models.stock import Stock
 from app.redis_client import get_redis
 from app.services.gemini_tagger import GeminiTagger
 from app.utils.rate_limiter import RateLimiter
@@ -50,7 +50,7 @@ async def run_backfill(
         screener_name = screener.name if screener else "Backfill"
 
         # Query stocks
-        stmt = select(Stock).order_by(Stock.id)
+        stmt = select(Stock).where(Stock.is_active.is_(True)).order_by(Stock.id)
         result = await session.exec(stmt)
         all_stocks = list(result.all())
 
@@ -83,31 +83,18 @@ async def run_backfill(
                 logger.info("  - %s (%s) [current sector: %s]", s.symbol, s.name, s.sector)
             return
 
-        # Prepare stocks_info with latest snapshots
-        stocks_info: list[tuple[Stock, float, float | None]] = []
-        for stock in target_stocks:
-            snap_stmt = (
-                select(DailySnapshot)
-                .where(DailySnapshot.stock_id == stock.id)
-                .order_by(DailySnapshot.snapshot_date.desc())
-                .limit(1)
-            )
-            snap_res = await session.exec(snap_stmt)
-            latest_snap = snap_res.first()
-            ltp = latest_snap.ltp if latest_snap else 0.0
-            change_pct = latest_snap.change_pct if latest_snap else 0.0
-            stocks_info.append((stock, ltp, change_pct))
-
+        stocks_info = [(stock, 0.0, None) for stock in target_stocks]
         logger.info("Starting Gemini batch classification...")
         await tagger.generate_tags_batch(
             stocks_info=stocks_info,
             screener_name=screener_name,
             screener_id=screener_id,
             session=session,
+            force=reclassify_all,
         )
 
         await session.commit()
-        logger.info("Successfully completed sector backfill for %d stocks.", len(target_stocks))
+        logger.info("Remaining without sector: %d", sum(s.sector not in valid_sectors_set for s in target_stocks))
 
 
 def main() -> None:

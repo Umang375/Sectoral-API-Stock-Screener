@@ -19,6 +19,7 @@ class TagResponse(BaseModel):
     """A tag with its stock count and multi-period performance matrix."""
     id: int
     label: str
+    status: str = "Archived"
     stock_count: int = 0
     advancing_count: int = 0
     declining_count: int = 0

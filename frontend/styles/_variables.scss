@@ -2,33 +2,33 @@
 // DESIGN SYSTEM TOKENS & SCSS VARIABLES
 // ==============================================================================
 
-// Theme: Dark premium fintech — Bloomberg Terminal & modern trading desks
+// Theme: Market Monitor
 
 // Backgrounds
-$bg-primary: #0a0e17;
-$bg-secondary: #111827;
-$bg-card: #1a1f2e;
-$bg-card-hover: #222839;
-$bg-elevated: #252b3b;
+$bg-primary: #f4f6f8;
+$bg-secondary: #ffffff;
+$bg-card: #ffffff;
+$bg-card-hover: #e5f1ef;
+$bg-elevated: #d5dfe3;
 
 // Text colors
-$text-primary: #f0f2f5;
-$text-secondary: #9ca3af;
-$text-muted: #6b7280;
+$text-primary: #172932;
+$text-secondary: #43576a;
+$text-muted: #596c7a;
 
 // Accents & Brand
-$accent: #6366f1;
-$accent-hover: #818cf8;
+$accent: #006c62;
+$accent-hover: #00564e;
 $accent-glow: rgba(99, 102, 241, 0.15);
 
 // Financial indicator colors
-$green: #10b981;
+$green: #03775a;
 $green-bg: rgba(16, 185, 129, 0.1);
-$green-light: #34d399;
+$green-light: #03775a;
 
-$red: #ef4444;
+$red: #b53546;
 $red-bg: rgba(239, 68, 68, 0.1);
-$red-light: #f87171;
+$red-light: #b53546;
 
 $yellow: #f59e0b;
 $yellow-bg: rgba(245, 158, 11, 0.1);
@@ -36,8 +36,8 @@ $blue: #3b82f6;
 $purple-light: #c084fc;
 
 // Typography
-$font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-$font-mono: 'JetBrains Mono', 'Fira Code', monospace;
+$font-sans: 'Segoe UI Variable Text', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+$font-mono: 'Cascadia Mono', Consolas, monospace;
 
 // Spacing scale (4px base)
 $space-1: 4px;

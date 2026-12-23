@@ -244,3 +244,16 @@ async def init_market_calendar() -> None:
     """Initialize calendar during application startup."""
     async with async_session_factory() as session:
         await load_market_calendar_cache(session)
+
+
+def covers_forecast_weeks(day: date, verified_years: str = "") -> bool:
+    """A single imported holiday cannot certify a complete exchange calendar."""
+    monday = day - timedelta(days=day.weekday())
+    years = {(monday + timedelta(days=n)).year for n in (*range(5), *range(7, 12))}
+    confirmed = set(verified_years.replace(" ", "").split(","))
+    for year in years:
+        loaded = {d for d in _HOLIDAY_CACHE if d.year == year}
+        baseline = {d for d in BASELINE_HOLIDAYS_SEED if d.year == year}
+        if not loaded or (str(year) not in confirmed and (not baseline or not baseline <= loaded)):
+            return False
+    return True

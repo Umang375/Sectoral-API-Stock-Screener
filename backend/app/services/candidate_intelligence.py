@@ -3,7 +3,6 @@
 from dataclasses import dataclass
 from datetime import date, timedelta
 import logging
-import math
 
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -14,15 +13,8 @@ from app.models.intelligence import (
     MarketPrice,
     ScreenerSignal,
     SignalOutcome,
-    StockForecast,
 )
 from app.models.stock import Stock
-from app.services.forecasting import (
-    ForecastEstimate,
-    ForecastProvider,
-    ForecastUnavailable,
-    get_forecast_provider,
-)
 from app.services.history_fetcher import HistoryFetcher
 
 logger = logging.getLogger(__name__)
@@ -70,15 +62,13 @@ def combine_probabilities(
 
 
 class CandidateIntelligenceService:
-    """Coordinates signals, prices, outcomes, forecasts, and published scores."""
+    """Coordinates signals, prices, outcomes, and published scores."""
 
     def __init__(
         self,
         settings: Settings | None = None,
-        forecast_provider: ForecastProvider | None = None,
     ) -> None:
         self._settings = settings or get_settings()
-        self._forecast_provider = forecast_provider or get_forecast_provider(self._settings)
 
     @property
     def settings(self) -> Settings:
@@ -270,16 +260,9 @@ class CandidateIntelligenceService:
         stmt = select(ScreenerSignal).where(ScreenerSignal.last_seen_date == as_of_date)
         signals = list((await session.exec(stmt)).all())
         performance_cache: dict[tuple[int, int], ScreenerPerformance] = {}
-        forecast_cache: dict[int, dict[int, ForecastEstimate]] = {}
         saved = 0
 
         for signal in signals:
-            if signal.stock_id not in forecast_cache:
-                forecast_cache[signal.stock_id] = await self._forecast_for_stock(
-                    session, stock_id=signal.stock_id
-                )
-            forecasts = forecast_cache[signal.stock_id]
-
             for horizon in FORECAST_HORIZONS:
                 cache_key = (signal.screener_id, horizon)
                 performance = performance_cache.get(cache_key)
@@ -298,27 +281,6 @@ class CandidateIntelligenceService:
                     base_rate=self._settings.CONFIDENCE_BASE_RATE,
                     prior_strength=self._settings.CONFIDENCE_PRIOR_STRENGTH,
                 )
-                forecast = forecasts.get(horizon)
-                forecast_record = await self._persist_forecast(
-                    session,
-                    stock_id=signal.stock_id,
-                    as_of_date=as_of_date,
-                    estimate=forecast,
-                )
-
-                forecast_probability = forecast.direction_probability if forecast else None
-                final_probability = historical_probability
-                status = "historical_only"
-                if forecast:
-                    status = "forecast_unvalidated"
-                if forecast_probability is not None and self._settings.TIMESFM_EXPERIMENTAL_BLEND_ENABLED:
-                    final_probability = combine_probabilities(
-                        historical_probability,
-                        forecast_probability,
-                        self._settings.TIMESFM_EXPERIMENTAL_BLEND_WEIGHT,
-                    )
-                    status = "experimental_blend"
-
                 existing_stmt = select(CandidateScore).where(
                     CandidateScore.signal_id == signal.id,
                     CandidateScore.as_of_date == as_of_date,
@@ -332,93 +294,23 @@ class CandidateIntelligenceService:
                         horizon_trading_days=horizon,
                         historical_probability=historical_probability,
                         historical_sample_size=performance.sample_size,
-                        forecast_id=forecast_record.id if forecast_record else None,
-                        forecast_probability=forecast_probability,
-                        final_probability=final_probability,
-                        status=status,
+                        forecast_id=None,
+                        forecast_probability=None,
+                        final_probability=historical_probability,
+                        status="historical_only",
                     )
                     session.add(score)
                 else:
                     score.historical_probability = historical_probability
                     score.historical_sample_size = performance.sample_size
-                    score.forecast_id = forecast_record.id if forecast_record else None
-                    score.forecast_probability = forecast_probability
-                    score.final_probability = final_probability
-                    score.status = status
+                    score.forecast_id = None
+                    score.forecast_probability = None
+                    score.final_probability = historical_probability
+                    score.status = "historical_only"
                     session.add(score)
                 saved += 1
         await session.flush()
         return saved
-
-    async def _forecast_for_stock(
-        self, session: AsyncSession, *, stock_id: int
-    ) -> dict[int, ForecastEstimate]:
-        """Forecast daily log returns from the canonical price history."""
-        stmt = (
-            select(MarketPrice.close)
-            .where(MarketPrice.stock_id == stock_id)
-            .order_by(MarketPrice.price_date.desc())
-            .limit(self._settings.TIMESFM_CONTEXT_LENGTH + 1)
-        )
-        closes = list((await session.exec(stmt)).all())
-        closes.reverse()
-        if len(closes) < self._settings.TIMESFM_MIN_CONTEXT:
-            return {}
-
-        returns = [
-            math.log(current / previous)
-            for previous, current in zip(closes, closes[1:])
-            if previous > 0 and current > 0
-        ]
-        if len(returns) < self._settings.TIMESFM_MIN_CONTEXT - 1:
-            return {}
-        try:
-            return await self._forecast_provider.forecast_returns(returns, FORECAST_HORIZONS)
-        except ForecastUnavailable:
-            logger.exception("Forecast provider unavailable; publishing historical confidence only")
-            return {}
-        except Exception:
-            logger.exception("Forecast provider failed; publishing historical confidence only")
-            return {}
-
-    async def _persist_forecast(
-        self,
-        session: AsyncSession,
-        *,
-        stock_id: int,
-        as_of_date: date,
-        estimate: ForecastEstimate | None,
-    ) -> StockForecast | None:
-        if estimate is None:
-            return None
-        stmt = select(StockForecast).where(
-            StockForecast.stock_id == stock_id,
-            StockForecast.as_of_date == as_of_date,
-            StockForecast.horizon_trading_days == estimate.horizon_trading_days,
-            StockForecast.model_name == self._forecast_provider.model_name,
-            StockForecast.model_version == self._forecast_provider.model_version,
-        )
-        forecast = (await session.exec(stmt)).first()
-        if forecast is None:
-            forecast = StockForecast(
-                stock_id=stock_id,
-                as_of_date=as_of_date,
-                horizon_trading_days=estimate.horizon_trading_days,
-                model_name=self._forecast_provider.model_name,
-                model_version=self._forecast_provider.model_version,
-                predicted_return_pct=estimate.predicted_return_pct,
-                q10_return_pct=estimate.q10_return_pct,
-                q50_return_pct=estimate.q50_return_pct,
-                q90_return_pct=estimate.q90_return_pct,
-            )
-        else:
-            forecast.predicted_return_pct = estimate.predicted_return_pct
-            forecast.q10_return_pct = estimate.q10_return_pct
-            forecast.q50_return_pct = estimate.q50_return_pct
-            forecast.q90_return_pct = estimate.q90_return_pct
-        session.add(forecast)
-        await session.flush()
-        return forecast
 
 
 def as_percentage(value: float | None) -> float | None:

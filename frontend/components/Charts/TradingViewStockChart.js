@@ -61,7 +61,7 @@ export default function TradingViewStockChart({
 
   const [activeTimeframe, setActiveTimeframe] = useState('ALL');
   const [chartType, setChartType] = useState('candles'); // 'candles' | 'line'
-  const [hudData, setHudData] = useState(null);
+  const [hoverTime, setHoverTime] = useState(null);
 
   // Process snapshots into strictly ascending, deduplicated OHLCV points
   const { candleData, lineData, volumeData, dataMap, latestBar } = useMemo(() => {
@@ -103,7 +103,7 @@ export default function TradingViewStockChart({
       // Calculate daily change percentage accurately
       const refBase = prevClose ?? open;
       const change = close - refBase;
-      const changePct = refBase > 0 ? (change / refBase) * 100 : 0;
+      const changePct = s.change_pct ?? (refBase > 0 ? (change / refBase) * 100 : 0);
       prevClose = close;
 
       const barItem = {
@@ -149,22 +149,7 @@ export default function TradingViewStockChart({
     };
   }, [snapshots]);
 
-  // Keep live references for crosshair handlers so no stale closures exist
-  const dataMapRef = useRef(dataMap);
-  dataMapRef.current = dataMap;
-
-  const latestBarRef = useRef(latestBar);
-  latestBarRef.current = latestBar;
-
-  // Set initial HUD state to latest bar
-  useEffect(() => {
-    if (latestBar) {
-      setHudData({
-        ...latestBar,
-        isLatest: true,
-      });
-    }
-  }, [latestBar]);
+  const hudData = dataMap.get(hoverTime) ?? latestBar;
 
   // Initialize and mount chart (Runs only when container mounts or symbol changes)
   useEffect(() => {
@@ -177,39 +162,39 @@ export default function TradingViewStockChart({
     const chart = createChart(chartContainerRef.current, {
       autoSize: true,
       layout: {
-        background: { type: 'solid', color: '#111827' },
-        textColor: '#9ca3af',
+        background: { type: 'solid', color: '#ffffff' },
+        textColor: '#556578',
         fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif",
         fontSize: 12,
       },
       grid: {
-        vertLines: { color: 'rgba(255, 255, 255, 0.04)' },
-        horzLines: { color: 'rgba(255, 255, 255, 0.04)' },
+        vertLines: { color: 'rgba(35, 57, 75, 0.06)' },
+        horzLines: { color: 'rgba(35, 57, 75, 0.06)' },
       },
       crosshair: {
         mode: 0, // Normal mode: smooth, non-snapping 60fps tracking
         vertLine: {
-          color: '#6366f1',
+          color: '#127464',
           width: 1,
           style: 3,
-          labelBackgroundColor: '#4f46e5',
+          labelBackgroundColor: '#12554d',
         },
         horzLine: {
-          color: '#6366f1',
+          color: '#127464',
           width: 1,
           style: 3,
-          labelBackgroundColor: '#4f46e5',
+          labelBackgroundColor: '#12554d',
         },
       },
       rightPriceScale: {
-        borderColor: '#2a324b',
+        borderColor: '#dce5e8',
         scaleMargins: {
           top: 0.08,
           bottom: 0.08, // Balanced margins: full canvas utilization with zero dead gap
         },
       },
       timeScale: {
-        borderColor: '#2a324b',
+        borderColor: '#dce5e8',
         timeVisible: false,
         secondsVisible: false,
         rightOffset: 5,
@@ -235,7 +220,7 @@ export default function TradingViewStockChart({
           lines: [
             {
               text: symbol.toUpperCase(),
-              color: 'rgba(255, 255, 255, 0.04)',
+              color: 'rgba(35, 57, 75, 0.06)',
               fontSize: 56,
             },
           ],
@@ -247,26 +232,22 @@ export default function TradingViewStockChart({
 
     // ── Pane 0: Candlestick Series ────────────────────────────
     const candleSeries = chart.addSeries(CandlestickSeries, {
-      upColor: '#10b981',
-      downColor: '#ef4444',
+      upColor: '#088469',
+      downColor: '#ce4856',
       borderVisible: true,
-      borderUpColor: '#10b981',
-      borderDownColor: '#ef4444',
-      wickUpColor: '#10b981',
-      wickDownColor: '#ef4444',
-      visible: chartType === 'candles',
+      borderUpColor: '#088469',
+      borderDownColor: '#ce4856',
+      wickUpColor: '#088469',
+      wickDownColor: '#ce4856',
     }, 0);
-    if (candleData.length > 0) candleSeries.setData(candleData);
     candleSeriesRef.current = candleSeries;
 
     // ── Pane 0: Line Series (co-exists for instant, zero-flicker toggling) ─
     const lineSeries = chart.addSeries(LineSeries, {
-      color: '#6366f1',
+      color: '#127464',
       lineWidth: 2,
       priceLineVisible: true,
-      visible: chartType === 'line',
     }, 0);
-    if (lineData.length > 0) lineSeries.setData(lineData);
     lineSeriesRef.current = lineSeries;
 
     // ── Pane 1: Volume Histogram Series ───────────────────────
@@ -274,7 +255,6 @@ export default function TradingViewStockChart({
       priceFormat: { type: 'volume' },
       priceScaleId: 'right', // Visible scale so volume numbers appear on the right
     }, 1);
-    if (volumeData.length > 0) volumeSeries.setData(volumeData);
     volumeSeriesRef.current = volumeSeries;
 
     // Configure Volume Pane scale margins so spikes don't clip the ceiling
@@ -291,39 +271,8 @@ export default function TradingViewStockChart({
       panes[1].setHeight(84);
     }
 
-    if (candleData.length > 0) {
-      chart.timeScale().fitContent();
-    }
-
-    // ── Crosshair Hover HUD Updater ───────────────────────────
-    chart.subscribeCrosshairMove((param) => {
-      if (!param.point || !param.time) {
-        const latest = latestBarRef.current;
-        if (latest) {
-          setHudData({
-            ...latest,
-            isLatest: true,
-          });
-        }
-        return;
-      }
-
-      const timeKey = normalizeTime(param.time);
-      const bar = dataMapRef.current.get(timeKey);
-
-      if (bar) {
-        setHudData({
-          time: bar.time,
-          open: bar.open,
-          high: bar.high,
-          low: bar.low,
-          close: bar.close,
-          volume: bar.volume,
-          change: bar.change,
-          changePct: bar.changePct,
-          isLatest: false,
-        });
-      }
+    chart.subscribeCrosshairMove(param => {
+      setHoverTime(param.point && param.time ? normalizeTime(param.time) : null);
     });
 
     return () => {
@@ -338,11 +287,13 @@ export default function TradingViewStockChart({
   // Update series data dynamically if snapshots change without tearing down the chart
   useEffect(() => {
     if (candleSeriesRef.current && lineSeriesRef.current && volumeSeriesRef.current) {
+      const initial = candleSeriesRef.current.data().length === 0;
       candleSeriesRef.current.setData(candleData);
       lineSeriesRef.current.setData(lineData);
       volumeSeriesRef.current.setData(volumeData);
+      if (initial && candleData.length) chartRef.current.timeScale().fitContent();
     }
-  }, [candleData, lineData, volumeData]);
+  }, [symbol, candleData, lineData, volumeData]);
 
   // Handle Chart Type Toggle (Candles vs Line) instantly with zero canvas flicker
   useEffect(() => {
@@ -350,7 +301,7 @@ export default function TradingViewStockChart({
       candleSeriesRef.current.applyOptions({ visible: chartType === 'candles' });
       lineSeriesRef.current.applyOptions({ visible: chartType === 'line' });
     }
-  }, [chartType]);
+  }, [symbol, chartType]);
 
   // Handle timeframe changes using exact trading sessions (Logical Range)
   const handleTimeframeChange = (tf) => {
@@ -438,10 +389,10 @@ export default function TradingViewStockChart({
               <span className="tv-hud-label">C</span>
               <span className="tv-hud-val font-semibold">{formatRupee(hudData.close)}</span>
             </span>
-            <span className={`tv-hud-item ${hudData.change >= 0 ? 'text-green' : 'text-red'}`}>
+            <span className={`tv-hud-item ${hudData.changePct >= 0 ? 'text-green' : 'text-red'}`}>
               <span className="tv-hud-label">CHG</span>
               <span className="tv-hud-val">
-                {hudData.change > 0 ? '+' : ''}
+                {hudData.changePct > 0 ? '+' : ''}
                 {hudData.changePct.toFixed(2)}%
               </span>
             </span>

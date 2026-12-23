@@ -119,6 +119,25 @@ class StockForecast(SQLModel, table=True):
     created_at: datetime = Field(default_factory=_utc_now)
 
 
+class TagForecast(SQLModel, table=True):
+    """One immutable next-week forecast per tag and model version."""
+
+    __tablename__ = "tag_forecasts"
+    __table_args__ = (
+        UniqueConstraint("tag_id", "week_start", "model_version", name="uq_tag_forecast_week"),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    tag_id: int = Field(foreign_key="tags.id", index=True)
+    as_of_date: date
+    week_start: date = Field(index=True)
+    week_end: date
+    sessions: int
+    observations: int
+    model_version: str = Field(max_length=200)
+    predicted_return_pct: float
+
+
 class CandidateScore(SQLModel, table=True):
     """A published, reproducible candidate score for a signal and date."""
 

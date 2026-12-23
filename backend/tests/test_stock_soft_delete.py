@@ -48,6 +48,7 @@ class TestStockSoftDelete(unittest.IsolatedAsyncioTestCase):
         )
 
         mock_session = AsyncMock()
+        mock_session.add = MagicMock()
         mock_result = MagicMock()
         mock_result.all.return_value = [inactive_stock]
         mock_session.exec.return_value = mock_result
@@ -66,6 +67,7 @@ class TestStockSoftDelete(unittest.IsolatedAsyncioTestCase):
     async def test_soft_delete_inactive_stocks_none_eligible(self):
         """Verify that no changes occur when no stocks exceed the threshold."""
         mock_session = AsyncMock()
+        mock_session.add = MagicMock()
         mock_result = MagicMock()
         mock_result.all.return_value = []
         mock_session.exec.return_value = mock_result

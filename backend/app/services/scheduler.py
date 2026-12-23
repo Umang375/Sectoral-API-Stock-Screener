@@ -5,7 +5,7 @@ PATTERN: Orchestrator
 The scheduler is the ORCHESTRATOR — it doesn't contain business logic itself.
 Instead, it calls the right services at the right time:
 
-  6:30 PM Mon-Fri → ChartlinkScraper → GeminiTagger (per stock)
+  6:30 PM Mon-Fri → ChartlinkScraper → GeminiTagger (new stocks in batches)
   7:00 AM Monday  → ReturnsCalculator
   Midnight Sunday → Cleanup old snapshots
 
@@ -40,6 +40,8 @@ from app.redis_client import get_redis
 from app.services.chartlink_scraper import ChartlinkScraper
 from app.services.candidate_intelligence import CandidateIntelligenceService
 from app.services.gemini_tagger import GeminiTagger
+from app.services.tag_forecasting import forecast_week, market_now, next_week, publication_open
+from app.services.tag_policy import market_day, refresh_catalog
 from app.services.history_fetcher import backfill_stocks_in_background
 from app.services.market_calendar import is_trading_day, sync_market_holidays_from_upstox
 from app.services.returns_calculator import ReturnsCalculator
@@ -60,7 +62,7 @@ async def daily_screener_fetch() -> None:
     1. Fetch stocks from Chartlink via POST simulation.
     2. Upsert each stock into the `stocks` table.
     3. Save a daily_snapshot for each stock.
-    4. Generate (or retrieve cached) tags for each stock via Gemini.
+    4. Reuse known classifications and batch unresolved stocks.
     """
     today = date.today()
     if not is_trading_day(today):
@@ -210,6 +212,8 @@ async def daily_screener_fetch() -> None:
 
             # Soft-delete stocks that have not appeared in any screener for >= 21 days
             await soft_delete_inactive_stocks(session, threshold_days=21)
+            await refresh_catalog(session, market_day())
+            await session.commit()
 
     finally:
         await scraper.close()
@@ -277,6 +281,23 @@ async def soft_delete_inactive_stocks(
 
 
 
+async def refresh_tag_forecasts() -> None:
+    settings = get_settings()
+    if settings.TIMESFM_ENABLED:
+        now = market_now()
+        today = now.date()
+        target = next_week(today)
+        if not publication_open(today, target, now):
+            return
+        async with async_session_factory() as session:
+            saved = await forecast_week(session, today, settings)
+            if not publication_open(today, target, market_now()):
+                await session.rollback()
+                raise RuntimeError("Weekly forecast window closed during inference")
+            await session.commit()
+            logger.info("Saved %d weekly tag forecasts", saved)
+
+
 async def weekly_returns_calc() -> None:
     """Compute weekly returns for all stocks and tag cohorts.
 
@@ -292,6 +313,8 @@ async def backfill_derived_returns() -> None:
     """Build new derived data from existing persistent snapshots after deploy."""
     calculator = ReturnsCalculator()
     async with async_session_factory() as session:
+        await refresh_catalog(session, market_day())
+        await session.commit()
         daily_count = await calculator.backfill_daily_tag_returns(session)
         weekly_count = await calculator.calculate_recent_completed_weeks(session, weeks=3)
         logger.info(
@@ -372,6 +395,14 @@ def register_jobs() -> None:
         CronTrigger(hour=19, minute=0, day_of_week="mon-fri", timezone="Asia/Kolkata"),
         id="refresh_candidate_intelligence",
         name="Candidate Intelligence Refresh",
+        replace_existing=True,
+    )
+
+    # Check daily because the last trading day can fall before Friday.
+    scheduler.add_job(
+        refresh_tag_forecasts,
+        CronTrigger(hour=19, minute=30, day_of_week="mon-fri", timezone="Asia/Kolkata"),
+        id="refresh_tag_forecasts",
         replace_existing=True,
     )
 

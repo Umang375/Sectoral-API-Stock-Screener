@@ -158,16 +158,16 @@ export function formatPercent(val, showPlus = false) {
 
 /**
  * Aggregates a flat list of stock records into sector cohort matrix objects
- * seeded with the 88 PREDEFINED_SECTORS taxonomy.
+ * seeded with the PREDEFINED_SECTORS taxonomy.
  *
  * @param {Array} stocks
- * @returns {Array} Array of 88 sector objects compatible with SectorHeatmapTable
+ * @returns {Array} Array of sector objects compatible with SectorHeatmapTable
  */
 export function aggregateSectorsFromStocks(stocks = []) {
   const sectorsMap = new Map();
   const normalizedLookup = new Map();
 
-  // Seed with all 88 predefined sectors
+  // Seed with all predefined sectors
   for (const sectorName of PREDEFINED_SECTORS) {
     sectorsMap.set(sectorName, {
       id: `sector-${sectorName}`,
@@ -190,7 +190,7 @@ export function aggregateSectorsFromStocks(stocks = []) {
     for (const stock of stocks) {
       const rawSector = stock.sector?.trim();
       const canonicalSector = rawSector
-        ? (normalizedLookup.get(rawSector.toLowerCase()) || rawSector)
+        ? (normalizedLookup.get(rawSector.toLowerCase()) || FALLBACK_SECTOR)
         : null;
 
       const sectorName = canonicalSector || FALLBACK_SECTOR;
@@ -245,7 +245,7 @@ export function aggregateSectorsFromStocks(stocks = []) {
   for (const sec of sectorsMap.values()) {
     const advancing_count = sec.stocks.filter((s) => s.change_pct != null && s.change_pct > 0).length;
     const declining_count = sec.stocks.filter((s) => s.change_pct != null && s.change_pct < 0).length;
-    const unchanged_count = sec.stocks.length - advancing_count - declining_count;
+    const unchanged_count = sec.stocks.filter(s => s.change_pct === 0).length;
 
     result.push({
       id: sec.id,

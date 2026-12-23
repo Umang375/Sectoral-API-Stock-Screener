@@ -29,7 +29,8 @@ settings = get_settings()
 # Pool size tuned for a single-server deployment; bump for production.
 engine = create_async_engine(
     settings.DATABASE_URL,
-    echo=(settings.ENVIRONMENT == "development"),
+    echo=(settings.ENVIRONMENT == "development" and not settings.TIMESFM_EXTERNAL_ENABLED),
+    hide_parameters=True,
     future=True,
 )
 

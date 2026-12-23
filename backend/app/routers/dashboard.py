@@ -19,7 +19,8 @@ from app.database import get_session
 from app.models.intelligence import MarketPrice
 from app.models.returns import TagDailyReturns, TagWeeklyReturns, WeeklyReturns
 from app.models.stock import DailySnapshot, Stock
-from app.models.tag import StockTag, Tag
+from app.models.tag import Tag
+from app.services.tag_policy import active_ids, memberships
 from app.models.webhook import WebhookAlert
 from app.schemas.returns import (
     DashboardAlert,
@@ -51,16 +52,10 @@ async def get_dashboard(
     latest_date_result = await session.exec(latest_date_stmt)
     latest_date = latest_date_result.one()
 
-    # Format last_updated timestamp for the frontend header
-    last_updated_str: str | None = None
-    if latest_date:
-        # Snapshots are captured at ~6:30 PM IST daily
-        ist = timezone(timedelta(hours=5, minutes=30))
-        last_dt = datetime.combine(latest_date, datetime.min.time()).replace(tzinfo=ist)
-        # Use 6:30 PM as the canonical update time (scheduler runs at 18:30 IST)
-        last_dt = last_dt.replace(hour=18, minute=30)
-        last_updated_str = last_dt.strftime("%d %b, %I:%M %p IST").lstrip("0").replace("AM", "am").replace("PM", "pm")
+    last_updated_str = latest_date.strftime("%d %b %Y") if latest_date else None
 
+    mapping = memberships()
+    links = mapping.c
     top_stocks_today: list[DashboardStock] = []
     if latest_date:
         daily_stmt = (
@@ -77,8 +72,8 @@ async def get_dashboard(
         for row in daily_rows:
             tag_stmt = (
                 select(Tag.label)
-                .join(StockTag, StockTag.tag_id == Tag.id)
-                .join(Stock, Stock.id == StockTag.stock_id)
+                .join(mapping, links.tag_id == Tag.id)
+                .join(Stock, Stock.id == links.stock_id)
                 .where(Stock.symbol == row[0])
             )
             tag_result = await session.exec(tag_stmt)
@@ -108,8 +103,8 @@ async def get_dashboard(
         # Get tags for this stock.
         tag_stmt = (
             select(Tag.label)
-            .join(StockTag, StockTag.tag_id == Tag.id)
-            .join(Stock, Stock.id == StockTag.stock_id)
+            .join(mapping, links.tag_id == Tag.id)
+            .join(Stock, Stock.id == links.stock_id)
             .where(Stock.symbol == row[0])
         )
         tag_result = await session.exec(tag_stmt)
@@ -145,6 +140,8 @@ async def get_dashboard(
             TagWeeklyReturns.week_end,
         )
         .join(Tag, Tag.id == TagWeeklyReturns.tag_id)
+        .where(Tag.id.in_(active_ids()),
+               TagWeeklyReturns.week_start == select(func.max(TagWeeklyReturns.week_start)).scalar_subquery())
         .order_by(
             TagWeeklyReturns.week_start.desc(),
             TagWeeklyReturns.avg_return_pct.desc(),
@@ -158,9 +155,9 @@ async def get_dashboard(
     for row in top_tags_rows:
         points_stmt = (
             select(func.count(func.distinct(MarketPrice.price_date)))
-            .join(StockTag, StockTag.stock_id == MarketPrice.stock_id)
+            .join(mapping, links.stock_id == MarketPrice.stock_id)
             .where(
-                StockTag.tag_id == row[1],
+                links.tag_id == row[1],
                 MarketPrice.price_date >= row[4],
                 MarketPrice.price_date <= row[5],
             )
@@ -187,7 +184,7 @@ async def get_dashboard(
         daily_tags_stmt = (
             select(Tag.label, TagDailyReturns.avg_return_pct, TagDailyReturns.stock_count)
             .join(Tag, Tag.id == TagDailyReturns.tag_id)
-            .where(TagDailyReturns.snapshot_date == latest_tag_date)
+            .where(TagDailyReturns.snapshot_date == latest_tag_date, Tag.id.in_(active_ids()))
             .order_by(TagDailyReturns.avg_return_pct.desc())
             .limit(10)
         )
@@ -198,6 +195,14 @@ async def get_dashboard(
         ]
 
     # ── Recent alerts ────────────────────────────────────────────────────
+    ist = timezone(timedelta(hours=5, minutes=30))
+    midnight = datetime.now(ist).replace(hour=0, minute=0, second=0, microsecond=0)
+    # Webhook timestamps are stored in UTC in a timestamp-without-time-zone column.
+    start = midnight.astimezone(timezone.utc).replace(tzinfo=None)
+    alerts_today = (await session.exec(select(func.count(WebhookAlert.id)).where(
+        WebhookAlert.triggered_at >= start,
+        WebhookAlert.triggered_at < start + timedelta(days=1),
+    ))).one()
     alerts_stmt = (
         select(Stock.symbol, WebhookAlert.alert_type, WebhookAlert.triggered_at)
         .join(Stock, Stock.id == WebhookAlert.stock_id)
@@ -211,13 +216,14 @@ async def get_dashboard(
         DashboardAlert(
             stock=row[0],
             alert_type=row[1],
-            time=row[2].strftime("%Y-%m-%d %H:%M") if isinstance(row[2], datetime) else str(row[2]),
+            time=(row[2] if row[2].tzinfo else row[2].replace(tzinfo=timezone.utc))
+                .astimezone(ist).strftime("%d %b %H:%M"),
         )
         for row in alerts_rows
     ]
 
     # ── Counts ───────────────────────────────────────────────────────────
-    stock_count_result = await session.exec(select(func.count(Stock.id)))
+    stock_count_result = await session.exec(select(func.count(Stock.id)).where(Stock.is_active.is_(True)))
     total_stocks = stock_count_result.one()
 
     tag_count_result = await session.exec(select(func.count(Tag.id)))
@@ -331,6 +337,7 @@ async def get_dashboard(
         top_tags_this_week=top_tags,
         top_tags_today=top_tags_today,
         recent_alerts=recent_alerts,
+        alerts_today=alerts_today,
         dumped_stocks=dumped_stocks,
         recently_added_stocks=recently_added_stocks,
         total_stocks_tracked=total_stocks,

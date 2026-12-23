@@ -33,7 +33,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.models.returns import TagDailyReturns, TagWeeklyReturns, WeeklyReturns
 from app.models.stock import DailySnapshot, Stock
-from app.models.tag import StockTag, Tag
+from app.services.tag_policy import memberships
 from app.services.market_calendar import get_expected_trading_days
 
 logger = logging.getLogger(__name__)
@@ -99,7 +99,7 @@ class ReturnsCalculator:
         snapshot_stmt = (
             select(DailySnapshot)
             .where(DailySnapshot.snapshot_date == snapshot_date)
-            .order_by(DailySnapshot.created_at.desc())
+            .order_by(DailySnapshot.created_at.desc(), DailySnapshot.id.desc())
         )
         snapshot_result = await session.exec(snapshot_stmt)
         snapshots_by_stock: dict[int, DailySnapshot] = {}
@@ -109,8 +109,10 @@ class ReturnsCalculator:
         if not snapshots_by_stock:
             return 0
 
-        tag_stmt = select(StockTag).where(
-            StockTag.stock_id.in_(list(snapshots_by_stock))
+        links = memberships().c
+        tag_stmt = select(links.tag_id, links.stock_id).where(
+            links.tagged_on <= snapshot_date,
+            links.stock_id.in_(list(snapshots_by_stock))
         )
         tag_result = await session.exec(tag_stmt)
         returns_by_tag: dict[int, list[float]] = defaultdict(list)
@@ -119,16 +121,11 @@ class ReturnsCalculator:
             if snapshot and snapshot.change_pct is not None:
                 returns_by_tag[stock_tag.tag_id].append(snapshot.change_pct)
 
+        history = select(TagDailyReturns).where(TagDailyReturns.snapshot_date == snapshot_date)
+        previous = {row.tag_id: row for row in (await session.exec(history)).all()}
         processed = 0
         for tag_id, values in returns_by_tag.items():
-            if not values:
-                continue
-            existing_stmt = select(TagDailyReturns).where(
-                TagDailyReturns.tag_id == tag_id,
-                TagDailyReturns.snapshot_date == snapshot_date,
-            )
-            existing_result = await session.exec(existing_stmt)
-            existing = existing_result.first()
+            existing = previous.get(tag_id)
             payload = {
                 "avg_return_pct": round(mean(values), 4),
                 "median_return_pct": round(median(values), 4),
@@ -325,43 +322,26 @@ class ReturnsCalculator:
         - One stock with +50% return skews the average.
         - Median gives the "typical" stock performance in that sector.
         """
-        # Get all tags that have at least one stock.
-        stmt = select(Tag)
-        result = await session.exec(stmt)
-        all_tags = list(result.all())
+        # Two bulk reads, even when the catalog has thousands of sparse tags.
+        links = memberships().c
+        observations = (
+            select(links.tag_id, WeeklyReturns.return_pct)
+            .join(WeeklyReturns, WeeklyReturns.stock_id == links.stock_id)
+            .where(links.tagged_on <= week_end, WeeklyReturns.week_start == week_start)
+        )
+        by_tag = defaultdict(list)
+        for tag_id, value in (await session.exec(observations)).all():
+            if value is not None:
+                by_tag[tag_id].append(value)
 
+        history = select(TagWeeklyReturns).where(TagWeeklyReturns.week_start == week_start)
+        previous = {row.tag_id: row for row in (await session.exec(history)).all()}
         processed = 0
-        for tag in all_tags:
-            # Get stock IDs linked to this tag.
-            stock_ids_stmt = select(StockTag.stock_id).where(StockTag.tag_id == tag.id)
-            stock_ids_result = await session.exec(stock_ids_stmt)
-            stock_ids = list(stock_ids_result.all())
-
-            if not stock_ids:
-                continue
-
-            # Get weekly returns for those stocks.
-            returns_stmt = select(WeeklyReturns.return_pct).where(
-                WeeklyReturns.stock_id.in_(stock_ids),
-                WeeklyReturns.week_start == week_start,
-            )
-            returns_result = await session.exec(returns_stmt)
-            return_values = list(returns_result.all())
-
-            if not return_values:
-                continue
-
+        for tag_id, return_values in by_tag.items():
             avg_ret = round(mean(return_values), 4)
             med_ret = round(median(return_values), 4)
 
-            # Upsert tag weekly returns.
-            existing_stmt = select(TagWeeklyReturns).where(
-                TagWeeklyReturns.tag_id == tag.id,
-                TagWeeklyReturns.week_start == week_start,
-            )
-            existing_result = await session.exec(existing_stmt)
-            existing = existing_result.first()
-
+            existing = previous.get(tag_id)
             if existing:
                 existing.avg_return_pct = avg_ret
                 existing.median_return_pct = med_ret
@@ -370,7 +350,7 @@ class ReturnsCalculator:
             else:
                 session.add(
                     TagWeeklyReturns(
-                        tag_id=tag.id,
+                        tag_id=tag_id,
                         avg_return_pct=avg_ret,
                         median_return_pct=med_ret,
                         stock_count=len(return_values),

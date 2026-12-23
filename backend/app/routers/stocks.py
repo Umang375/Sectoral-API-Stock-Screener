@@ -28,7 +28,8 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from app.constants.sectors import PREDEFINED_SECTORS
 from app.database import get_session
 from app.models.stock import DailySnapshot, Stock
-from app.models.tag import StockTag, Tag
+from app.models.tag import Tag
+from app.services.tag_policy import memberships
 from app.schemas.stock import SnapshotResponse, StockListItem, StockResponse
 from app.schemas.tag import StockReturnsItem
 from app.models.returns import WeeklyReturns
@@ -71,10 +72,11 @@ async def list_stocks(
     stock_ids = [s.id for s in stocks]
 
     # Fetch tags for all these stocks in one query
+    links = memberships()
     tag_stmt = (
-        select(StockTag.stock_id, Tag.label)
-        .join(Tag, Tag.id == StockTag.tag_id)
-        .where(StockTag.stock_id.in_(stock_ids))
+        select(links.c.stock_id, Tag.label)
+        .join(Tag, Tag.id == links.c.tag_id)
+        .where(links.c.stock_id.in_(stock_ids))
     )
     tag_result = await session.exec(tag_stmt)
     tags_by_stock: dict[int, list[str]] = defaultdict(list)
@@ -85,13 +87,14 @@ async def list_stocks(
     snap_stmt = (
         select(DailySnapshot)
         .where(DailySnapshot.stock_id.in_(stock_ids))
-        .order_by(DailySnapshot.snapshot_date.desc())
+        .order_by(DailySnapshot.snapshot_date.desc(), DailySnapshot.created_at.desc(), DailySnapshot.id.desc())
     )
     snap_res = await session.exec(snap_stmt)
     snaps_by_stock: dict[int, list[DailySnapshot]] = defaultdict(list)
     for s in snap_res.all():
         snaps_by_stock[s.stock_id].append(s)
 
+    market_date = (await session.exec(select(func.max(DailySnapshot.snapshot_date)))).one()
     items: list[StockListItem] = []
     for stock in stocks:
         snaps = snaps_by_stock.get(stock.id, [])
@@ -155,9 +158,9 @@ async def list_stocks(
                 is_active=stock.is_active,
                 tags=tags,
                 ltp=latest_snap.ltp,
-                change_pct=latest_snap.change_pct,
+                change_pct=latest_snap.change_pct if ref_date == market_date else None,
                 drawdown_52w_high=drawdown_52w,
-                return_1d=latest_snap.change_pct,
+                return_1d=latest_snap.change_pct if ref_date == market_date else None,
                 return_1w=ret_1w,
                 return_1m=ret_1m,
                 return_3m=ret_3m,
@@ -209,17 +212,18 @@ async def get_stock(
     snap_stmt = (
         select(DailySnapshot)
         .where(DailySnapshot.stock_id == stock.id)
-        .order_by(DailySnapshot.snapshot_date.desc())
+        .order_by(DailySnapshot.snapshot_date.desc(), DailySnapshot.created_at.desc(), DailySnapshot.id.desc())
         .limit(1)
     )
     snap_result = await session.exec(snap_stmt)
     latest = snap_result.first()
 
     # Tags.
+    links = memberships()
     tag_stmt = (
         select(Tag.label)
-        .join(StockTag, StockTag.tag_id == Tag.id)
-        .where(StockTag.stock_id == stock.id)
+        .join(links, links.c.tag_id == Tag.id)
+        .where(links.c.stock_id == stock.id)
     )
     tag_result = await session.exec(tag_stmt)
     tags = list(tag_result.all())
@@ -321,7 +325,7 @@ async def get_stock_history(
     stmt = (
         select(DailySnapshot)
         .where(DailySnapshot.stock_id == stock_id)
-        .order_by(DailySnapshot.snapshot_date.desc())
+        .order_by(DailySnapshot.snapshot_date.desc(), DailySnapshot.created_at.desc(), DailySnapshot.id.desc())
         .offset(skip)
         .limit(limit)
     )

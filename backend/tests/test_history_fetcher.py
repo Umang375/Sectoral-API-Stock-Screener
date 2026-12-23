@@ -93,6 +93,7 @@ class TestHistoryFetcher(unittest.IsolatedAsyncioTestCase):
         ]
 
         mock_session = AsyncMock()
+        mock_session.add_all = MagicMock()
         mock_result = MagicMock()
         mock_result.all.return_value = []
         mock_session.exec.return_value = mock_result

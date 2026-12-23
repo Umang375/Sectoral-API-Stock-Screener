@@ -14,7 +14,7 @@ from app.services.gemini_tagger import GeminiTagger, UNIFIED_TAGGING_PROMPT
 class TestSectorClassification(unittest.TestCase):
     def test_sector_taxonomy_integrity(self):
         """Verify predefined sectors are unique and contain required fallback."""
-        self.assertGreater(len(PREDEFINED_SECTORS), 50)
+        self.assertEqual(len(set(PREDEFINED_SECTORS) - {FALLBACK_SECTOR}), 80)
         self.assertEqual(len(PREDEFINED_SECTORS), len(set(PREDEFINED_SECTORS)), "Duplicates found in sector list")
         self.assertIn(FALLBACK_SECTOR, PREDEFINED_SECTORS)
 
@@ -90,9 +90,8 @@ class TestSectorClassification(unittest.TestCase):
         self.assertEqual(results["TCS"]["sector"], "IT Large Cap")
         self.assertEqual(results["TCS"]["tags"], ["it consulting", "cloud computing", "enterprise software"])
 
-        # Missing stock gets fallback
-        self.assertIn("UNKNOWN", results)
-        self.assertEqual(results["UNKNOWN"]["sector"], FALLBACK_SECTOR)
+        # Missing records remain eligible for a later retry.
+        self.assertNotIn("UNKNOWN", results)
 
     def test_unified_prompt_formatting(self):
         """Verify UNIFIED_TAGGING_PROMPT formats correctly without errors."""

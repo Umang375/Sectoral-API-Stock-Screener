@@ -1,4 +1,4 @@
-"""Optional, provider-neutral time-series forecasts for candidate scoring.
+"""Optional, provider-neutral time-series forecasts for tag returns.
 
 The application can run its historical-confidence product without a model.
 TimesFM is deliberately an opt-in provider because model loading is expensive
@@ -12,7 +12,14 @@ import math
 from statistics import NormalDist
 from typing import Protocol
 
-from app.config import Settings
+
+class ProviderSettings(Protocol):
+    TIMESFM_MODEL_ID: str
+    TIMESFM_CONTEXT_LENGTH: int
+
+
+class LocalSettings(ProviderSettings, Protocol):
+    TIMESFM_ENABLED: bool
 
 
 class ForecastUnavailable(RuntimeError):
@@ -34,8 +41,7 @@ class ForecastEstimate:
         """Approximate P(cumulative return > 0) from a forecast interval.
 
         This is an *uncalibrated model feature*, never a user-facing guarantee.
-        Candidate scoring uses it only when experimental blending is explicitly
-        enabled; the default product remains historical-confidence only.
+        This diagnostic is never blended into individual stock scores.
         """
         if self.q10_return_pct is None or self.q50_return_pct is None or self.q90_return_pct is None:
             return None
@@ -71,7 +77,7 @@ class DisabledForecastProvider:
 
 
 class TimesFMForecastProvider:
-    """Lazy TimesFM 2.5 adapter used only when TIMESFM_ENABLED=true.
+    """Lazy TimesFM 2.5 adapter shared by local and external workers.
 
     The adapter predicts daily log returns, then compounds them into the
     requested horizons. Quantile paths are aggregated as an interval proxy and
@@ -81,7 +87,7 @@ class TimesFMForecastProvider:
 
     model_name = "timesfm"
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: ProviderSettings) -> None:
         self._settings = settings
         self.model_version = settings.TIMESFM_MODEL_ID
         self._model: object | None = None
@@ -110,12 +116,12 @@ class TimesFMForecastProvider:
         horizon = max(horizons)
         if self._model is None:
             model = timesfm.TimesFM_2p5_200M_torch.from_pretrained(
-                self._settings.TIMESFM_MODEL_ID
+                self._settings.TIMESFM_MODEL_ID, torch_compile=False
             )
             model.compile(
                 timesfm.ForecastConfig(
                     max_context=self._settings.TIMESFM_CONTEXT_LENGTH,
-                    max_horizon=horizon,
+                    max_horizon=max(5, horizon),
                     normalize_inputs=True,
                     infer_is_positive=False,
                     fix_quantile_crossing=True,
@@ -128,6 +134,8 @@ class TimesFMForecastProvider:
         )
         point, quantiles = self._model.forecast(horizon=horizon, inputs=[context])
 
+        if point.shape[1] < horizon or quantiles.shape[1] < horizon:
+            raise ForecastUnavailable("Incomplete forecast horizon")
         estimates: dict[int, ForecastEstimate] = {}
         for requested_horizon in horizons:
             estimates[requested_horizon] = ForecastEstimate(
@@ -148,8 +156,20 @@ def _compound_log_returns(values: object) -> float:
     return round((math.exp(total) - 1) * 100, 6)
 
 
-def get_forecast_provider(settings: Settings) -> ForecastProvider:
+def get_forecast_provider(settings: LocalSettings) -> ForecastProvider:
     """Return an explicitly configured provider; default safely disables ML."""
     if settings.TIMESFM_ENABLED:
         return TimesFMForecastProvider(settings)
     return DisabledForecastProvider()
+
+async def predict_batch(provider: ForecastProvider, series: dict[int, list[float]],
+                        horizon: int) -> dict[int, float]:
+    """Never return a partial batch. Inputs are already daily log returns."""
+    predictions = {}
+    for tag_id, context in series.items():
+        estimate = (await provider.forecast_returns(context, (horizon,))).get(horizon)
+        if (not estimate or estimate.horizon_trading_days != horizon
+                or not math.isfinite(estimate.predicted_return_pct)):
+            raise ForecastUnavailable("Missing or invalid forecast")
+        predictions[tag_id] = estimate.predicted_return_pct
+    return predictions

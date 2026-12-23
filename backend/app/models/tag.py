@@ -65,3 +65,14 @@ class StockTag(SQLModel, table=True):
         max_length=50,
         description="'gemini' for AI-generated, 'manual' for human-assigned",
     )
+
+
+class TagState(SQLModel, table=True):
+    """Reversible live policy. Never rewrite assignments or published history."""
+
+    __tablename__ = "tag_states"
+
+    tag_id: int = Field(primary_key=True, foreign_key="tags.id")
+    empty_since: date | None = None
+    archived: bool = False
+    merged_into_id: int | None = Field(default=None, foreign_key="tags.id")

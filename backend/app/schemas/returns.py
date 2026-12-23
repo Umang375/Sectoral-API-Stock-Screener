@@ -47,6 +47,7 @@ class DashboardResponse(BaseModel):
     top_stocks_this_week: list[DashboardStock] = []
     top_tags_this_week: list[DashboardTag] = []
     top_tags_today: list[DashboardTag] = []
+    alerts_today: int = 0
     recent_alerts: list[DashboardAlert] = []
     dumped_stocks: list[DashboardLifecycleStock] = []
     recently_added_stocks: list[DashboardLifecycleStock] = []

@@ -12,10 +12,10 @@ and reuse the same Settings object across the entire process lifetime.
 
 from functools import lru_cache
 import json
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import SecretStr, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -25,6 +25,7 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         case_sensitive=False,
+        hide_input_in_errors=True,
     )
 
     # ── Core infrastructure ──────────────────────────────────────────────
@@ -32,7 +33,7 @@ class Settings(BaseSettings):
     REDIS_URL: str = "redis://localhost:6379/0"
     GEMINI_API_KEY: str
     ENVIRONMENT: str = "development"
-    CORS_ORIGINS: list[str] = ["http://localhost:3000"]
+    CORS_ORIGINS: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
 
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod
@@ -57,17 +58,19 @@ class Settings(BaseSettings):
     # ── Gemini LLM settings ──────────────────────────────────────────────
     # Using gemini-3.8-flash
     GEMINI_MODEL: str = "gemini-3.8-flash"
-    GEMINI_RPM: int = 10  # requests per minute
-    GEMINI_RPD: int = 1400  # requests per day
+    GEMINI_RPM: int = 5  # requests per minute
+    GEMINI_RPD: int = 20  # requests per day
     TAG_BATCH_SIZE: int = 30  # Number of stocks to send per Gemini API call
 
     # ── Chartlink scraper settings ───────────────────────────────────────
     CHARTLINK_BASE_URL: str = "https://chartink.com"
     CHARTLINK_DELAY_SECONDS: float = 2.0  # polite delay between scrapes
 
+    # Accept legacy .env values. Price changes no longer trigger classification.
+    TAG_CACHE_TTL_SECONDS: int = 604_800
+    TAG_CHANGE_THRESHOLD: float = 0.05
+
     # ── Tag / snapshot lifecycle ─────────────────────────────────────────
-    TAG_CACHE_TTL_SECONDS: int = 604_800  # 7 days
-    TAG_CHANGE_THRESHOLD: float = 0.05  # 5 % — triggers a re-tag
     SNAPSHOT_RETENTION_DAYS: int = 365  # 1 year retention policy for daily snapshots and charts
 
     # ── Candidate intelligence ──────────────────────────────────────────
@@ -82,9 +85,14 @@ class Settings(BaseSettings):
     # process has material memory and deployment implications, so production
     # must explicitly configure its forecast runtime before enabling it.
     TIMESFM_ENABLED: bool = False
+    TIMESFM_EXTERNAL_ENABLED: bool = False
+    FORECAST_WORKER_TOKEN: SecretStr = SecretStr("")
+    TIMESFM_VERIFIED_CALENDAR_YEARS: str = ""
     TIMESFM_MODEL_ID: str = "google/timesfm-2.5-200m-pytorch"
     TIMESFM_CONTEXT_LENGTH: int = 252
-    TIMESFM_MIN_CONTEXT: int = 60
+    TIMESFM_MIN_CONTEXT: int = 20
+    TIMESFM_MIN_CONTRIBUTORS: int = 3
+    # Accept legacy .env files without enabling stock inference or blending.
     TIMESFM_EXPERIMENTAL_BLEND_ENABLED: bool = False
     TIMESFM_EXPERIMENTAL_BLEND_WEIGHT: float = 0.25
 
@@ -94,6 +102,19 @@ class Settings(BaseSettings):
         Render provides postgres:// but asyncpg requires postgresql+asyncpg://.
         This runs after Pydantic validates all fields.
         """
+        if self.TIMESFM_EXTERNAL_ENABLED:
+            if self.TIMESFM_ENABLED:
+                raise ValueError("Enable only one TimesFM inference mode")
+            token = self.FORECAST_WORKER_TOKEN.get_secret_value()
+            if not (43 <= len(token) <= 256 and token.isascii() and token.isprintable()
+                    and " " not in token and len(set(token)) >= 12):
+                raise ValueError("Generate FORECAST_WORKER_TOKEN with at least 32 random bytes")
+            if self.TIMESFM_CONTEXT_LENGTH > 252 or self.TIMESFM_MODEL_ID != "google/timesfm-2.5-200m-pytorch":
+                raise ValueError("Unsupported external TimesFM configuration")
+        if not 1 <= self.TIMESFM_MIN_CONTEXT <= self.TIMESFM_CONTEXT_LENGTH:
+            raise ValueError("Invalid TimesFM context limits")
+        if self.TIMESFM_MIN_CONTRIBUTORS < 1:
+            raise ValueError("TimesFM requires a positive contributor count")
         if self.DATABASE_URL.startswith("postgres://"):
             object.__setattr__(
                 self,

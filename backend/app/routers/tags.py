@@ -17,7 +17,9 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from app.database import get_session
 from app.models.returns import TagDailyReturns, TagWeeklyReturns
 from app.models.stock import DailySnapshot, Stock
-from app.models.tag import StockTag, Tag
+from app.models.tag import Tag
+from app.constants.sectors import FALLBACK_SECTOR, PREDEFINED_SECTORS
+from app.services.tag_policy import catalog, master_sector, memberships, stock_labels
 from app.schemas.tag import (
     TagDailyReturnsItem,
     TagDailyReturnsResponse,
@@ -34,19 +36,20 @@ router = APIRouter(prefix="/api/tags", tags=["tags"])
 
 async def _enrich_tags_with_metrics(
     session: AsyncSession,
-    tag_rows: list[tuple[int, str, int]],
+    tag_rows: list[dict],
 ) -> list[TagResponse]:
     """Enrich a list of (tag_id, label, stock_count) with full performance matrix."""
     if not tag_rows:
         return []
 
-    tag_ids = [r[0] for r in tag_rows]
+    tag_ids = [r["id"] for r in tag_rows]
 
     # 1. Fetch stock mappings for these tags
+    links = memberships().c
     stock_tag_stmt = (
-        select(StockTag.tag_id, Stock.id, Stock.symbol, Stock.name, Stock.return_2y)
-        .join(Stock, Stock.id == StockTag.stock_id)
-        .where(StockTag.tag_id.in_(tag_ids))
+        select(links.tag_id, Stock.id, Stock.symbol, Stock.name, Stock.return_2y)
+        .join(Stock, Stock.id == links.stock_id)
+        .where(links.tag_id.in_(tag_ids), Stock.is_active.is_(True))
         .order_by(Stock.symbol)
     )
     stock_tag_result = await session.exec(stock_tag_stmt)
@@ -60,36 +63,15 @@ async def _enrich_tags_with_metrics(
         stock_ret_2y_map[row[1]] = row[4]
         all_stock_ids.add(row[1])
 
-    # 2. Fetch latest TagDailyReturns & TagWeeklyReturns if available
-    daily_returns_stmt = (
-        select(TagDailyReturns)
-        .where(TagDailyReturns.tag_id.in_(tag_ids))
-        .order_by(TagDailyReturns.snapshot_date.desc())
-    )
-    daily_returns_res = await session.exec(daily_returns_stmt)
-    tag_daily_map: dict[int, TagDailyReturns] = {}
-    for dr in daily_returns_res.all():
-        if dr.tag_id not in tag_daily_map:
-            tag_daily_map[dr.tag_id] = dr
+    market_date = (await session.exec(select(func.max(DailySnapshot.snapshot_date)))).one()
 
-    weekly_returns_stmt = (
-        select(TagWeeklyReturns)
-        .where(TagWeeklyReturns.tag_id.in_(tag_ids))
-        .order_by(TagWeeklyReturns.week_start.desc())
-    )
-    weekly_returns_res = await session.exec(weekly_returns_stmt)
-    tag_weekly_map: dict[int, TagWeeklyReturns] = {}
-    for wr in weekly_returns_res.all():
-        if wr.tag_id not in tag_weekly_map:
-            tag_weekly_map[wr.tag_id] = wr
-
-    # 3. Fetch snapshots for constituent stocks
+    # 2. Fetch snapshots for constituent stocks
     stock_metrics: dict[int, dict] = {}
     if all_stock_ids:
         snap_stmt = (
             select(DailySnapshot)
             .where(DailySnapshot.stock_id.in_(list(all_stock_ids)))
-            .order_by(DailySnapshot.snapshot_date.desc())
+            .order_by(DailySnapshot.snapshot_date.desc(), DailySnapshot.created_at.desc(), DailySnapshot.id.desc())
         )
         snap_res = await session.exec(snap_stmt)
         all_snaps = snap_res.all()
@@ -135,7 +117,7 @@ async def _enrich_tags_with_metrics(
 
             stock_metrics[stock_id] = {
                 "ltp": latest_snap.ltp,
-                "change_pct": latest_snap.change_pct,
+                "change_pct": latest_snap.change_pct if ref_date == market_date else None,
                 "volume": latest_snap.volume,
                 "drawdown_52w": drawdown_52w,
                 "ret_1w": calc_ret(get_anchor_ltp(7, 4, 12)),
@@ -146,9 +128,10 @@ async def _enrich_tags_with_metrics(
                 "ret_2y": stock_ret_2y_map.get(stock_id) if stock_ret_2y_map.get(stock_id) is not None else calc_ret(get_anchor_ltp(730, 650, 800)),
             }
 
-    # 4. Construct enriched TagResponse items
+    # 3. Construct enriched TagResponse items
     responses: list[TagResponse] = []
-    for tag_id, label, count in tag_rows:
+    for item in tag_rows:
+        tag_id, label, count = item["id"], item["label"], item["stock_count"]
         constituent_stocks_info = tag_stocks_map.get(tag_id, [])
         stock_details: list[TagStockDetail] = []
 
@@ -187,33 +170,13 @@ async def _enrich_tags_with_metrics(
             if sm.get("ret_2y") is not None:
                 ret_2y_list.append(sm["ret_2y"])
 
-        # Advance / Decline / Unchanged & 1D
-        if stock_details:
-            valid_1d = [s.change_pct for s in stock_details if s.change_pct is not None]
-            adv_count = sum(1 for s in stock_details if s.change_pct is not None and s.change_pct > 0)
-            dec_count = sum(1 for s in stock_details if s.change_pct is not None and s.change_pct < 0)
-            unc_count = sum(1 for s in stock_details if s.change_pct is not None and s.change_pct == 0)
-            # Constituents without fresh change_pct count as unchanged so adv + unc + dec == len(stock_details)
-            unc_count += sum(1 for s in stock_details if s.change_pct is None)
-            ret_1d = round(mean(valid_1d), 1) if valid_1d else None
-        elif tag_id in tag_daily_map:
-            adv_count = tag_daily_map[tag_id].advancing_count
-            dec_count = tag_daily_map[tag_id].declining_count
-            unc_count = max(0, tag_daily_map[tag_id].stock_count - adv_count - dec_count)
-            ret_1d = round(tag_daily_map[tag_id].avg_return_pct, 1)
-        else:
-            adv_count = 0
-            dec_count = 0
-            unc_count = 0
-            ret_1d = None
-
-        # 1W
-        if ret_1w_list:
-            ret_1w = round(mean(ret_1w_list), 1)
-        elif tag_id in tag_weekly_map:
-            ret_1w = round(tag_weekly_map[tag_id].avg_return_pct, 1)
-        else:
-            ret_1w = None
+        # A missing daily quote is neither a decline nor a flat session.
+        valid_1d = [s.change_pct for s in stock_details if s.change_pct is not None]
+        adv_count = sum(v > 0 for v in valid_1d)
+        dec_count = sum(v < 0 for v in valid_1d)
+        unc_count = sum(v == 0 for v in valid_1d)
+        ret_1d = round(mean(valid_1d), 2) if valid_1d else None
+        ret_1w = round(mean(ret_1w_list), 1) if ret_1w_list else None
 
         # Multi-period (return None when not enough data)
         ret_1m = round(mean(ret_1m_list), 1) if ret_1m_list else None
@@ -227,6 +190,7 @@ async def _enrich_tags_with_metrics(
             TagResponse(
                 id=tag_id,
                 label=label,
+                status=item["status"],
                 stock_count=len(stock_details) if stock_details else count,
                 advancing_count=adv_count,
                 declining_count=dec_count,
@@ -251,58 +215,35 @@ async def list_tags(
     session: AsyncSession = Depends(get_session),
     skip: int = Query(0, ge=0),
     limit: int = Query(150, ge=1, le=500, description="Page size (up to 500)"),
+    status: str = Query("Active", pattern="^(All|Active|Emerging|Inactive|Dormant|Archived|Unclassified|Merged)$"),
 ) -> list[TagResponse]:
-    """List all tags with their performance matrix and constituent stocks."""
-    # Subquery: count stocks per tag.
-    count_subq = (
-        select(StockTag.tag_id, func.count(StockTag.stock_id).label("stock_count"))
-        .group_by(StockTag.tag_id)
-        .subquery()
-    )
-
-    stmt = (
-        select(Tag.id, Tag.label, func.coalesce(count_subq.c.stock_count, 0).label("stock_count"))
-        .outerjoin(count_subq, Tag.id == count_subq.c.tag_id)
-        .order_by(func.coalesce(count_subq.c.stock_count, 0).desc())
-        .offset(skip)
-        .limit(limit)
-    )
-
-    result = await session.exec(stmt)
-    rows = list(result.all())
-
-    return await _enrich_tags_with_metrics(session, rows)
+    """Filter before pagination and loading potentially years of daily prices."""
+    rows = [item for item in await catalog(session) if status in ("All", item["status"])]
+    return await _enrich_tags_with_metrics(session, rows[skip:skip + limit])
 
 
-@router.get("/{label}", response_model=TagResponse)
-async def get_tag(
-    label: str,
-    session: AsyncSession = Depends(get_session),
-) -> TagResponse:
-    """Get a single tag with its performance matrix."""
-    stmt = select(Tag).where(Tag.label == label.lower())
-    result = await session.exec(stmt)
-    tag = result.first()
-
-    if not tag:
-        raise HTTPException(status_code=404, detail=f"Tag '{label}' not found")
-
-    # Count stocks.
-    count_stmt = (
-        select(func.count(StockTag.stock_id))
-        .where(StockTag.tag_id == tag.id)
-    )
-    count_result = await session.exec(count_stmt)
-    stock_count = count_result.one()
-
-    enriched = await _enrich_tags_with_metrics(session, [(tag.id, tag.label, stock_count)])
-    if enriched:
-        return enriched[0]
-
-    return TagResponse(id=tag.id, label=tag.label, stock_count=stock_count)
+@router.get("/management/catalog")
+async def tag_catalog(session: AsyncSession = Depends(get_session)) -> dict:
+    """Only lightweight counts. Cross-sector themes appear under each relevant parent."""
+    items = await catalog(session)
+    stocks = (await session.exec(select(Stock.id, Stock.sector).where(Stock.is_active.is_(True)))).all()
+    labels = await stock_labels(session)
+    sectors = {name: 0 for name in PREDEFINED_SECTORS}
+    groups = defaultdict(lambda: defaultdict(int))
+    unresolved = 0
+    for stock_id, sector in stocks:
+        parent = master_sector(sector, labels[stock_id]) or FALLBACK_SECTOR
+        sectors[parent] += 1
+        if parent == FALLBACK_SECTOR and sector != FALLBACK_SECTOR:
+            unresolved += 1
+        for label in labels[stock_id]:
+            groups[label][parent] += 1
+    for item in items:
+        item["sectors"] = groups[item["label"]]
+    return {"items": items, "sectors": sectors, "fallback": FALLBACK_SECTOR, "unresolved": unresolved}
 
 
-@router.get("/{label}/returns", response_model=TagReturnsResponse)
+@router.get("/{label:path}/returns", response_model=TagReturnsResponse)
 async def get_tag_returns(
     label: str,
     session: AsyncSession = Depends(get_session),
@@ -329,12 +270,13 @@ async def get_tag_returns(
     returns = list(returns_result.all())
 
     items: list[TagReturnsItem] = []
+    links = memberships()
     for row in returns:
         points_result = await session.exec(
             select(func.count(func.distinct(DailySnapshot.snapshot_date)))
-            .join(StockTag, StockTag.stock_id == DailySnapshot.stock_id)
+            .join(links, links.c.stock_id == DailySnapshot.stock_id)
             .where(
-                StockTag.tag_id == tag.id,
+                links.c.tag_id == tag.id,
                 DailySnapshot.snapshot_date >= row.week_start,
                 DailySnapshot.snapshot_date <= row.week_end,
             )
@@ -356,7 +298,7 @@ async def get_tag_returns(
     return TagReturnsResponse(tag=tag.label, returns=items)
 
 
-@router.get("/{label}/stocks", response_model=list[TagStockItem])
+@router.get("/{label:path}/stocks", response_model=list[TagStockItem])
 async def get_tag_stocks(
     label: str,
     session: AsyncSession = Depends(get_session),
@@ -367,19 +309,21 @@ async def get_tag_stocks(
     if not tag:
         raise HTTPException(status_code=404, detail=f"Tag '{label}' not found")
 
+    links = memberships()
     stmt = (
         select(Stock)
-        .join(StockTag, StockTag.stock_id == Stock.id)
-        .where(StockTag.tag_id == tag.id)
+        .join(links, links.c.stock_id == Stock.id)
+        .where(links.c.tag_id == tag.id, Stock.is_active.is_(True))
         .order_by(Stock.symbol)
     )
     stocks_result = await session.exec(stmt)
+    market_date = (await session.exec(select(func.max(DailySnapshot.snapshot_date)))).one()
     items: list[TagStockItem] = []
     for stock in stocks_result.all():
         snapshot_result = await session.exec(
             select(DailySnapshot)
             .where(DailySnapshot.stock_id == stock.id)
-            .order_by(DailySnapshot.snapshot_date.desc())
+            .order_by(DailySnapshot.snapshot_date.desc(), DailySnapshot.created_at.desc(), DailySnapshot.id.desc())
             .limit(1)
         )
         latest = snapshot_result.first()
@@ -388,13 +332,13 @@ async def get_tag_stocks(
                 symbol=stock.symbol,
                 name=stock.name,
                 ltp=latest.ltp if latest else None,
-                change_pct=latest.change_pct if latest else None,
+                change_pct=latest.change_pct if latest and latest.snapshot_date == market_date else None,
             )
         )
     return items
 
 
-@router.get("/{label}/daily-returns", response_model=TagDailyReturnsResponse)
+@router.get("/{label:path}/daily-returns", response_model=TagDailyReturnsResponse)
 async def get_tag_daily_returns(
     label: str,
     session: AsyncSession = Depends(get_session),
@@ -428,3 +372,16 @@ async def get_tag_daily_returns(
             for row in returns_result.all()
         ],
     )
+
+
+@router.get("/{label:path}", response_model=TagResponse)
+async def get_tag(
+    label: str,
+    session: AsyncSession = Depends(get_session),
+) -> TagResponse:
+    """Get a single tag with its performance matrix."""
+    item = next((t for t in await catalog(session) if t["label"] == label.lower()), None)
+    if not item:
+        raise HTTPException(status_code=404, detail=f"Tag '{label}' not found")
+    enriched = await _enrich_tags_with_metrics(session, [item])
+    return enriched[0]

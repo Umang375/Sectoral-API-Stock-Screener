@@ -1,6 +1,7 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useTransition } from 'react';
+import { loadTagMatrix } from '@/app/tags/actions';
 import Link from 'next/link';
 import AdvanceDeclineBar from './AdvanceDeclineBar';
 import ConstituentStocksTable from './ConstituentStocksTable';
@@ -81,10 +82,27 @@ export default function SectorHeatmapTable({
   const [activeMode, setActiveMode] = useState(hasBothModes ? defaultMode : (tags ? 'tags' : 'sectors'));
 
   const isSectorMode = activeMode === 'sectors';
-  const activeDataset = (isSectorMode ? sectors : (tags || sectors)) || [];
+  const [status, setStatus] = useState('Default');
   const entityLabel = isSectorMode ? 'SECTOR' : 'TAG';
 
   const [searchQuery, setSearchQuery] = useState('');
+  const visibility = status === 'Default' ? (searchQuery.trim() ? 'All' : 'Active') : status;
+  const [allTags, setAllTags] = useState(null);
+  const [loading, startTransition] = useTransition();
+  const [failed, setFailed] = useState(false);
+  function loadAll() {
+    if (allTags || loading) return;
+    setFailed(false);
+    startTransition(async () => {
+      try {
+        setAllTags(await loadTagMatrix());
+      } catch {
+        setFailed(true);
+      }
+    });
+  }
+  const visibleTags = (allTags ?? tags ?? []).filter(tag => visibility === 'All' || tag.status === visibility);
+  const activeDataset = isSectorMode ? sectors : visibleTags;
   const [activeFilter, setActiveFilter] = useState('ALL');
   const [sortKey, setSortKey] = useState('return_1d');
   const [sortDir, setSortDir] = useState('desc'); // 'asc' | 'desc'
@@ -127,14 +145,8 @@ export default function SectorHeatmapTable({
     ? (isExpandedLimit ? filteredSectors : filteredSectors.slice(0, defaultLimit))
     : (isPaginated ? filteredSectors.slice(startIndex, endIndex) : filteredSectors);
 
-  const displayTitle = isSectorMode
-    ? 'Top Sectors'
-    : (title || (hasBothModes ? 'Top Tags' : 'Top Sectors'));
-  const displaySubtitle = subtitle || (
-    isSectorMode
-      ? `Tracking ${sectors ? sectors.length : 0} sector cohorts and constituent equities${isPaginated ? ` • Page ${validPage} of ${totalPages}` : ''}`
-      : `Market breadth, 52W high drawdown, and multi-period return heatmaps${isPaginated ? ` • Page ${validPage} of ${totalPages}` : ''}`
-  );
+  const displayTitle = title || 'Performance';
+  const displaySubtitle = subtitle;
 
   // Expand / Collapse all visible rows
   const toggleExpandAll = () => {
@@ -158,6 +170,18 @@ export default function SectorHeatmapTable({
 
   const hasMoreRows = defaultLimit && filteredSectors.length > defaultLimit;
 
+  const sortProps = key => ({
+    tabIndex: 0,
+    'aria-sort': sortKey === key ? (sortDir === 'desc' ? 'descending' : 'ascending') : 'none',
+    onClick: () => handleSort(key),
+    onKeyDown: event => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        handleSort(key);
+      }
+    },
+  });
+
   return (
     <div className="heatmap-card">
       {/* ── Table Header & Controls ───────────────────────── */}
@@ -171,12 +195,13 @@ export default function SectorHeatmapTable({
                   type="button"
                   className={`mode-toggle-btn ${activeMode === 'tags' ? 'active' : ''}`}
                   onClick={() => {
+                    if (visibility !== 'Active') loadAll();
                     setActiveMode('tags');
                     setCurrentPage(1);
                     setExpandedSectors(new Set());
                   }}
                 >
-                  🏷️ Tags ({tags ? tags.length : 0})
+                  Tags
                 </button>
                 <button
                   type="button"
@@ -187,7 +212,7 @@ export default function SectorHeatmapTable({
                     setExpandedSectors(new Set());
                   }}
                 >
-                  🏭 Sectors ({sectors ? sectors.length : 0})
+                  Sectors
                 </button>
               </div>
             )}
@@ -197,13 +222,25 @@ export default function SectorHeatmapTable({
 
         {showControls && (
           <div className="heatmap-controls">
+            {!isSectorMode && (
+              <select aria-label="Tag visibility" value={visibility} onChange={event => {
+                if (event.target.value !== 'Active') loadAll();
+                setStatus(event.target.value);
+                setCurrentPage(1);
+              }}>
+                {['Active', 'Emerging', 'Inactive', 'Dormant', 'Archived', 'Merged', 'Unclassified', 'All'].map(value =>
+                  <option key={value} value={value}>{value} tags</option>
+                )}
+              </select>
+            )}
             <div className="heatmap-search-wrap">
-              <span className="heatmap-search-icon">🔍</span>
               <input
                 type="text"
-                placeholder="Filter sector or stock..."
+                aria-label="Filter by name, symbol or tag"
+                placeholder="Tag, sector or stock"
                 value={searchQuery}
                 onChange={(e) => {
+                  if (!isSectorMode && status === 'Default' && e.target.value.trim()) loadAll();
                   setSearchQuery(e.target.value);
                   setCurrentPage(1);
                 }}
@@ -217,6 +254,7 @@ export default function SectorHeatmapTable({
                     setCurrentPage(1);
                   }}
                   className="heatmap-search-clear"
+                  aria-label="Clear search"
                 >
                   ✕
                 </button>
@@ -232,7 +270,7 @@ export default function SectorHeatmapTable({
                   setCurrentPage(1);
                 }}
               >
-                All ({activeDataset.length})
+                All ({searchQuery.trim() ? filterAndSortSectors(activeDataset, searchQuery, 'ALL', sortKey, sortDir).length : activeDataset.length})
               </button>
               <button
                 type="button"
@@ -242,7 +280,7 @@ export default function SectorHeatmapTable({
                   setCurrentPage(1);
                 }}
               >
-                Bullish Breadth
+                More advances
               </button>
               <button
                 type="button"
@@ -252,7 +290,7 @@ export default function SectorHeatmapTable({
                   setCurrentPage(1);
                 }}
               >
-                Bearish Breadth
+                More declines
               </button>
               <button
                 type="button"
@@ -280,10 +318,13 @@ export default function SectorHeatmapTable({
       </div>
 
       {/* ── Main Matrix Table ─────────────────────────────── */}
-      {displayedSectors.length === 0 ? (
+      {!isSectorMode && visibility !== 'Active' && loading ? (
+        <div role="status" className="heatmap-empty-state">Loading all tags…</div>
+      ) : !isSectorMode && visibility !== 'Active' && failed ? (
+        <div role="alert" className="heatmap-empty-state">Tags unavailable. <button onClick={loadAll}>Retry</button></div>
+      ) : displayedSectors.length === 0 ? (
         <div className="heatmap-empty-state">
-          <span className="empty-icon">📊</span>
-          <p>{searchQuery ? 'No sectors matching your search query.' : 'No sectoral matrix data available yet.'}</p>
+          <p>{searchQuery ? 'No matches' : 'No results for this filter'}</p>
         </div>
       ) : (
         <div className="heatmap-table-container">
@@ -292,7 +333,7 @@ export default function SectorHeatmapTable({
               <tr>
                 <th
                   className={`col-sector-name ${sortKey === 'label' ? 'sorted' : ''}`}
-                  onClick={() => handleSort('label')}
+                  {...sortProps('label')}
                 >
                   <div className="th-content">
                     <span>{entityLabel}</span>
@@ -304,10 +345,10 @@ export default function SectorHeatmapTable({
 
                 <th
                   className={`col-weight ${sortKey === 'weight' ? 'sorted' : ''}`}
-                  onClick={() => handleSort('weight')}
+                  {...sortProps('weight')}
                 >
                   <div className="th-content center">
-                    <span>WEIGHT</span>
+                    <span>Breadth</span>
                     {sortKey === 'weight' && (
                       <span className="sort-indicator">{sortDir === 'desc' ? '↓' : '↑'}</span>
                     )}
@@ -315,20 +356,8 @@ export default function SectorHeatmapTable({
                 </th>
 
                 <th
-                  className={`col-52w ${sortKey === 'drawdown_52w_high' ? 'sorted' : ''}`}
-                  onClick={() => handleSort('drawdown_52w_high')}
-                >
-                  <div className="th-content center">
-                    <span className="th-multiline">52W<br />HIGH</span>
-                    {sortKey === 'drawdown_52w_high' && (
-                      <span className="sort-indicator">{sortDir === 'desc' ? '↓' : '↑'}</span>
-                    )}
-                  </div>
-                </th>
-
-                <th
                   className={`col-return ${sortKey === 'return_1d' ? 'sorted' : ''}`}
-                  onClick={() => handleSort('return_1d')}
+                  {...sortProps('return_1d')}
                 >
                   <div className="th-content center">
                     <span>1D</span>
@@ -339,8 +368,20 @@ export default function SectorHeatmapTable({
                 </th>
 
                 <th
+                  className={`col-52w ${sortKey === 'drawdown_52w_high' ? 'sorted' : ''}`}
+                  {...sortProps('drawdown_52w_high')}
+                >
+                  <div className="th-content center">
+                    <span className="th-multiline">From<br />52W high</span>
+                    {sortKey === 'drawdown_52w_high' && (
+                      <span className="sort-indicator">{sortDir === 'desc' ? '↓' : '↑'}</span>
+                    )}
+                  </div>
+                </th>
+
+                <th
                   className={`col-return ${sortKey === 'return_1w' ? 'sorted' : ''}`}
-                  onClick={() => handleSort('return_1w')}
+                  {...sortProps('return_1w')}
                 >
                   <div className="th-content center">
                     <span>1W</span>
@@ -352,7 +393,7 @@ export default function SectorHeatmapTable({
 
                 <th
                   className={`col-return ${sortKey === 'return_1m' ? 'sorted' : ''}`}
-                  onClick={() => handleSort('return_1m')}
+                  {...sortProps('return_1m')}
                 >
                   <div className="th-content center">
                     <span>1M</span>
@@ -364,7 +405,7 @@ export default function SectorHeatmapTable({
 
                 <th
                   className={`col-return ${sortKey === 'return_3m' ? 'sorted' : ''}`}
-                  onClick={() => handleSort('return_3m')}
+                  {...sortProps('return_3m')}
                 >
                   <div className="th-content center">
                     <span>3M</span>
@@ -376,7 +417,7 @@ export default function SectorHeatmapTable({
 
                 <th
                   className={`col-return ${sortKey === 'return_6m' ? 'sorted' : ''}`}
-                  onClick={() => handleSort('return_6m')}
+                  {...sortProps('return_6m')}
                 >
                   <div className="th-content center">
                     <span>6M</span>
@@ -388,10 +429,10 @@ export default function SectorHeatmapTable({
 
                 <th
                   className={`col-return ${sortKey === 'return_1y' ? 'sorted' : ''}`}
-                  onClick={() => handleSort('return_1y')}
+                  {...sortProps('return_1y')}
                 >
                   <div className="th-content center">
-                    <span>1YR*</span>
+                    <span>1Y</span>
                     {sortKey === 'return_1y' && (
                       <span className="sort-indicator">{sortDir === 'desc' ? '↓' : '↑'}</span>
                     )}
@@ -400,10 +441,10 @@ export default function SectorHeatmapTable({
 
                 <th
                   className={`col-return ${sortKey === 'return_2y' ? 'sorted' : ''}`}
-                  onClick={() => handleSort('return_2y')}
+                  {...sortProps('return_2y')}
                 >
                   <div className="th-content center">
-                    <span>2YR*</span>
+                    <span>2Y</span>
                     {sortKey === 'return_2y' && (
                       <span className="sort-indicator">{sortDir === 'desc' ? '↓' : '↑'}</span>
                     )}
@@ -547,6 +588,7 @@ function RowGroup({
               className="sector-name-link"
             >
               <span className="sector-title">{sector.label}</span>
+              {sector.status && sector.status !== 'Active' && <small> · {sector.status}</small>}
             </Link>
           </div>
         </td>
@@ -561,22 +603,22 @@ function RowGroup({
           />
         </td>
 
-        {/* 52W High Cell */}
+        {/* 1D Return Cell */}
         <td className="cell-matrix">
-          {sector.drawdown_52w_high != null ? (
-            <div className={`matrix-cell-badge ${high52Style.className}`}>
-              {formatPercent(sector.drawdown_52w_high, false)}
+          {sector.return_1d != null ? (
+            <div className={`matrix-cell-badge ${ret1DStyle.className}`}>
+              {formatPercent(sector.return_1d, false)}
             </div>
           ) : (
             <div className="matrix-cell-empty">—</div>
           )}
         </td>
 
-        {/* 1D Return Cell */}
+        {/* 52W High Cell */}
         <td className="cell-matrix">
-          {sector.return_1d != null ? (
-            <div className={`matrix-cell-badge ${ret1DStyle.className}`}>
-              {formatPercent(sector.return_1d, false)}
+          {sector.drawdown_52w_high != null ? (
+            <div className={`matrix-cell-badge ${high52Style.className}`}>
+              {formatPercent(sector.drawdown_52w_high, false)}
             </div>
           ) : (
             <div className="matrix-cell-empty">—</div>
@@ -627,7 +669,7 @@ function RowGroup({
           )}
         </td>
 
-        {/* 1YR* Return Cell */}
+        {/* 1Y Return Cell */}
         <td className="cell-matrix">
           {sector.return_1y != null ? (
             <div className={`matrix-cell-badge ${ret1YStyle.className}`}>
@@ -638,7 +680,7 @@ function RowGroup({
           )}
         </td>
 
-        {/* 2YR* Return Cell */}
+        {/* 2Y Return Cell */}
         <td className="cell-matrix">
           {sector.return_2y != null ? (
             <div className={`matrix-cell-badge ${ret2YStyle.className}`}>

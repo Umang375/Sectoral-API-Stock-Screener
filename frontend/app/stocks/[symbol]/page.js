@@ -66,11 +66,11 @@ export default async function StockDetailPage({ params }) {
       <div className="stock-detail-page">
         <div className="stock-detail-back">
           <Link href="/stocks" className="back-btn">
-            ← Back to Stocks
+            ← Stocks
           </Link>
         </div>
         <div className="empty-state">
-          <div className="empty-icon">⚠️</div>
+
           <h3>Stock Not Found</h3>
           <p>{error || `We could not locate data for symbol ${symbol}.`}</p>
         </div>
@@ -117,7 +117,7 @@ export default async function StockDetailPage({ params }) {
       {/* ── Breadcrumb & Navigation ───────────────────────── */}
       <div className="stock-detail-back">
         <Link href="/stocks" className="back-btn">
-          ← Back to Stocks
+          ← Stocks
         </Link>
       </div>
 
@@ -143,14 +143,14 @@ export default async function StockDetailPage({ params }) {
             {/* AI Cohort Tags */}
             {stock.tags && stock.tags.length > 0 && (
               <div className="stock-tags-row">
-                <span className="stock-tags-label">AI Tags:</span>
+                <span className="stock-tags-label">Tags</span>
                 {stock.tags.map((tag) => (
                   <Link
                     key={tag}
                     href={`/tags/${encodeURIComponent(tag)}`}
                     className="badge badge-accent tag-hover-link"
                   >
-                    #{tag}
+                    {tag}
                   </Link>
                 ))}
               </div>
@@ -215,16 +215,14 @@ export default async function StockDetailPage({ params }) {
       <div className="card stock-chart-card">
         <div className="card-header-clean">
           <div>
-            <h3 className="section-title">Interactive Technical Chart</h3>
-            <p className="section-subtitle">
-              TradingView Lightweight Candlestick with Volume histogram & interactive crosshair
-            </p>
+            <h3 className="section-title">Price & volume</h3>
+
           </div>
         </div>
 
         {history.length === 0 ? (
           <div className="empty-state">
-            <div className="empty-icon">📊</div>
+
             <p>No historical price snapshot data available for {stock.symbol}.</p>
           </div>
         ) : (
@@ -240,8 +238,8 @@ export default async function StockDetailPage({ params }) {
       <div className="stock-bottom-grid">
         {/* Weekly Returns History */}
         <div className="card">
-          <h3 className="section-title">Weekly Return Intervals</h3>
-          <p className="section-subtitle">Last 12 weekly trading windows</p>
+          <h3 className="section-title">Weekly returns</h3>
+
 
           {returns.length === 0 ? (
             <div className="empty-state">
@@ -281,10 +279,10 @@ export default async function StockDetailPage({ params }) {
           )}
         </div>
 
-        {/* Recent Daily Snapshots */}
+        {/* Daily prices */}
         <div className="card">
-          <h3 className="section-title">Recent Daily Snapshots</h3>
-          <p className="section-subtitle">End-of-day prices & volumes</p>
+          <h3 className="section-title">Daily prices</h3>
+
 
           {history.length === 0 ? (
             <div className="empty-state">

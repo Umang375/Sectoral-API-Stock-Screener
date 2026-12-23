@@ -1,228 +1,51 @@
-// ==============================================================================
-// LAYOUT — Navigation shell, sidebar, and layout containers
-// ==============================================================================
-
 @use 'variables' as *;
-@use 'mixins' as *;
 
-// App Shell
-.app-shell {
-  display: flex;
-  min-height: 100vh;
+:root { --rule: #dce4e8; --wash: #f6f9fa; --ink: #132933; }
+body { font-size: 14px; font-variant-numeric: tabular-nums; line-height: 1.45; }
+input, select, button { font: inherit; color: inherit; }
+button, select { cursor: pointer; background: transparent; border: 0; }
+button:disabled { opacity: .45; cursor: default; }
+:focus-visible { outline: 2px solid #1d98bc; outline-offset: -2px; }
+a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.workspace { width: min(1460px, 94%); margin-inline: auto; min-width: 0; }
+main.workspace { padding: 24px 0 56px; }
+.mast { background: #102631; color: white; }
+.mast .workspace, .brand, .mast nav, .mast form { display: flex; align-items: center; }
+.mast .workspace { gap: clamp(24px, 5vw, 88px); }
+.mast a { color: inherit; text-decoration: none; }
+.brand { font-size: 19px; font-weight: 650; letter-spacing: -.65px; gap: 8px; white-space: nowrap; }
+.brand svg { color: #70e0bf; }
+.mast nav { gap: 28px; }
+.mast nav a { padding: 20px 0 17px; color: #c3cfd3; font-weight: 500; border-bottom: 3px solid transparent; }
+.mast nav a:hover, .mast nav [aria-current] { color: white; border-color: #70e0bf; }
+.mast form { margin-left: auto; padding: 7px 12px; gap: 8px; color: #bed0d6; background: #233e4a; border-radius: 5px; }
+.mast input { border: 0; background: transparent; font-size: 13px; color: white; width: clamp(140px, 16vw, 240px); }
+.mast input::placeholder { color: #c0ced3; }
+.page-head, .section-head { display: flex; align-items: center; gap: 10px; justify-content: space-between; flex-wrap: wrap; }
+.page-head { margin: 0 0 16px; }
+.page-head span, small, .muted { color: $text-muted; font-size: 12px; font-weight: 450; }
+h1 { font-size: clamp(24px, 2vw, 30px); font-weight: 650; letter-spacing: -.95px; }
+h2, .heatmap-title { font-size: 17px; font-weight: 650; letter-spacing: -.42px; }
+.panel, .card, .heatmap-card { min-width: 0; background: white; border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; }
+.card { padding: 20px; }
+.section-head { min-height: 54px; padding: 11px 18px; }
+.empty-state, .heatmap-empty-state { padding: 40px 20px; text-align: center; color: $text-muted; }
+.switch, .heatmap-mode-toggle, .heatmap-filter-pills { display: flex; flex-wrap: wrap; gap: 2px; }
+.switch button, .heatmap-header button, .heatmap-footer button { color: $text-secondary; font-size: 12px; font-weight: 550; padding: 6px 10px; border-radius: 4px; }
+.switch button:hover, .heatmap-header button:hover, .heatmap-footer button:hover { background: var(--wash); }
+.switch [aria-pressed=true], .heatmap-header button.active { color: #005d50; background: #dff3ee; }
+.tag-name, .sector-title { text-transform: capitalize; }
+.badge { font-size: 11px; color: $accent; background: #ebf5f3; border-radius: 4px; padding: 2px 6px; }
+@media (max-width: 850px) {
+  .mast .workspace { flex-wrap: wrap; gap: 4px; padding-top: 12px; }
+  .mast nav { order: 3; width: 100%; }
+  .mast nav a { padding: 10px 0; }
+  main.workspace { padding-top: 16px; }
 }
-
-// Sidebar Navigation
-.sidebar {
-  width: 260px;
-  background: $bg-secondary;
-  border-right: 1px solid rgba(255, 255, 255, 0.06);
-  padding: $space-6 0;
-  display: flex;
-  flex-direction: column;
-  position: fixed;
-  top: 0;
-  left: 0;
-  bottom: 0;
-  z-index: 100;
-  transition: transform $transition-base;
-
-  @include respond-to(md) {
-    transform: translateX(-100%);
-  }
-
-  &-brand {
-    padding: 0 $space-6 $space-6;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-    margin-bottom: $space-4;
-
-    h1 {
-      font-size: 1.25rem;
-      font-weight: 700;
-      background: linear-gradient(135deg, $accent 0%, #a78bfa 100%);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-      background-clip: text;
-      letter-spacing: -0.02em;
-    }
-
-    p {
-      font-size: 0.7rem;
-      color: $text-muted;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      margin-top: $space-1;
-    }
-  }
-}
-
-// Navigation Links
-.nav-section {
-  padding: 0 $space-3;
-  flex: 1;
-}
-
-.nav-label {
-  font-size: 0.65rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  color: $text-muted;
-  padding: $space-4 $space-3 $space-2;
-}
-
-.nav-link {
-  display: flex;
-  align-items: center;
-  gap: $space-3;
-  padding: $space-3;
-  margin: $space-1 0;
-  border-radius: $radius-sm;
-  color: $text-secondary;
-  font-size: 0.875rem;
-  font-weight: 500;
-  transition: all $transition-fast;
-  cursor: pointer;
-  text-decoration: none;
-
-  &:hover {
-    color: $text-primary;
-    background: $bg-card;
-  }
-
-  &.active {
-    color: $accent;
-    background: $accent-glow;
-  }
-
-  .nav-icon {
-    font-size: 1.1rem;
-    width: 20px;
-    text-align: center;
-  }
-}
-
-// Main Content
-.main-content {
-  flex: 1;
-  margin-left: 260px;
-  padding: $space-8;
-  min-height: 100vh;
-
-  @include respond-to(md) {
-    margin-left: 0;
-    padding: $space-4;
-  }
-}
-
-// Page Header
-.page-header {
-  margin-bottom: $space-8;
-
-  h2 {
-    font-size: 1.75rem;
-    font-weight: 700;
-    letter-spacing: -0.02em;
-  }
-
-  p {
-    color: $text-secondary;
-    margin-top: $space-1;
-    font-size: 0.9rem;
-  }
-}
-
-// Card Component
-.card {
-  @include card;
-
-  &-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin-bottom: $space-5;
-  }
-
-  &-title {
-    font-size: 0.8rem;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: $text-secondary;
-  }
-}
-
-// Badge Components
-.badge {
-  display: inline-flex;
-  align-items: center;
-  padding: $space-1 $space-3;
-  border-radius: 100px;
-  font-size: 0.7rem;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-
-  &-accent {
-    background: $accent-glow;
-    color: $accent;
-    border: 1px solid rgba(99, 102, 241, 0.2);
-  }
-
-  &-green {
-    background: $green-bg;
-    color: $green;
-  }
-
-  &-red {
-    background: $red-bg;
-    color: $red;
-  }
-}
-
-// Table Wrapper & Table Base
-.table-wrapper {
-  overflow-x: auto;
-}
-
-.data-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.85rem;
-
-  th {
-    text-align: left;
-    padding: $space-3 $space-4;
-    color: $text-muted;
-    font-weight: 600;
-    font-size: 0.7rem;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-  }
-
-  td {
-    padding: $space-3 $space-4;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.04);
-    color: $text-primary;
-  }
-
-  tr {
-    transition: background $transition-fast;
-  }
-
-  tbody tr:hover {
-    background: $bg-card-hover;
-  }
-}
-
-// Loading Skeleton
-.skeleton {
-  background: linear-gradient(90deg, $bg-card 25%, $bg-elevated 50%, $bg-card 75%);
-  background-size: 200% 100%;
-  animation: shimmer 1.5s infinite;
-  border-radius: $radius-sm;
-}
-
-@keyframes shimmer {
-  0% { background-position: 200% 0; }
-  100% { background-position: -200% 0; }
+@media (max-width: 480px) {
+  .mast form { padding: 7px; }
+  .mast form svg { display: none; }
+  .mast input { width: 112px; font-size: 12px; }
+  .brand { font-size: 16px; gap: 4px; }
+  .section-head, .card { padding: 12px; }
 }

@@ -63,8 +63,8 @@ export async function getStockHistory(symbol, skip = 0, limit = 500) {
   return apiFetch(`/api/stocks/${encodeURIComponent(symbol)}/history?skip=${skip}&limit=${limit}`, { revalidate: 300 });
 }
 
-export async function getTags(skip = 0, limit = 150) {
-  return apiFetch(`/api/tags?skip=${skip}&limit=${limit}`, { revalidate: 300 });
+export async function getTags(skip = 0, limit = 150, status = 'Active') {
+  return apiFetch(`/api/tags?status=${encodeURIComponent(status)}&skip=${skip}&limit=${limit}`, { revalidate: 300 });
 }
 
 export async function getTagReturns(label, limit = 12) {
@@ -82,3 +82,21 @@ export async function getTagStocks(label) {
 export async function getStockReturns(symbol, limit = 12) {
   return apiFetch(`/api/stocks/${encodeURIComponent(symbol)}/returns?limit=${limit}`, { revalidate: 300 });
 }
+
+async function allPages(fetchPage) {
+  const rows = [];
+  const size = 500;
+  for (;;) {
+    const page = await fetchPage(rows.length, size);
+    rows.push(...page);
+    if (page.length < size) return rows;
+  }
+}
+
+export const getAllStocks = () => allPages(getStocks);
+export const getAllTags = (status = 'Active') => allPages((offset, size) => getTags(offset, size, status));
+export const getTagCatalog = () => apiFetch('/api/tags/management/catalog', { cache: 'no-store' });
+export const getTagForecasts = (label) => apiFetch(
+  '/api/intelligence/tag-forecasts' + (label ? '?label=' + encodeURIComponent(label) : ''),
+  { cache: 'no-store' }
+);

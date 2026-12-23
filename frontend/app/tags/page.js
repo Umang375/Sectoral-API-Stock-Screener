@@ -1,62 +1,19 @@
-/**
- * Tags & Sectors Page — displays performance & breadth heatmaps for AI tags and industry sectors.
- * Server Component
- */
-
-import { getStocks, getTags } from '@/lib/api';
+import Link from 'next/link';
+import { getAllStocks, getAllTags } from '@/lib/api';
 import SectorHeatmapTable from '@/components/SectorHeatmap/SectorHeatmapTable';
 import { aggregateSectorsFromStocks } from '@/lib/heatmapUtils';
 
 export const dynamic = 'force-dynamic';
 
 export default async function TagsPage() {
-  let tags = [];
-  let sectors = [];
-  let error = null;
-
-  try {
-    const [tagsRes, stocksRes] = await Promise.allSettled([
-      getTags(0, 500),
-      getStocks(0, 500),
-    ]);
-
-    if (tagsRes.status === 'fulfilled') {
-      tags = tagsRes.value || [];
-    } else {
-      error = tagsRes.reason?.message;
-    }
-
-    if (stocksRes.status === 'fulfilled') {
-      sectors = aggregateSectorsFromStocks(stocksRes.value || []);
-    }
-  } catch (err) {
-    error = err.message;
-  }
-
-  const hasData = tags.length > 0 || sectors.length > 0;
-
+  const [tags, stocks] = await Promise.allSettled([getAllTags(), getAllStocks()]);
+  const sectors = aggregateSectorsFromStocks(stocks.value ?? []).filter(s => s.stock_count);
   return (
-    <div>
-      <div className="page-header">
-        <h2>Tags & Sectors</h2>
-        <p>Market breadth, 52W high drawdown, and multi-period return heatmaps</p>
-      </div>
-
-      {error && (
-        <div className="empty-state" style={{ marginBottom: '24px' }}>
-          <div className="empty-icon">⚠️</div>
-          <p>Failed to load data: {error}</p>
-        </div>
-      )}
-
-      <SectorHeatmapTable
-        tags={tags}
-        sectors={sectors}
-        defaultMode="tags"
-        pageSize={150}
-        showControls={true}
-        allowExpandAll={true}
-      />
-    </div>
+    <>
+      <div className="page-head"><h1>Tags & sectors</h1><Link className="review-link" href="/tags/manage">Tag management →</Link></div>
+      {!tags.value && <p role="alert">Tags unavailable</p>}
+      {!stocks.value && <p role="alert">Sectors unavailable</p>}
+      <SectorHeatmapTable tags={tags.value ?? []} sectors={sectors} pageSize={50} />
+    </>
   );
 }

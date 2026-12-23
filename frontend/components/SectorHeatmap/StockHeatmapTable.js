@@ -60,12 +60,13 @@ function filterAndSortStocks(stocks, searchQuery, activeFilter, sortKey, sortDir
  */
 export default function StockHeatmapTable({
   stocks = [],
+  initialQuery = '',
   title = 'Top Stocks',
   subtitle = 'Multi-period equity performance, 52-week high drawdown, and volume',
   defaultLimit = null,
   showControls = true,
 }) {
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState(initialQuery);
   const [activeFilter, setActiveFilter] = useState('ALL');
   const [sortKey, setSortKey] = useState('return_1d');
   const [sortDir, setSortDir] = useState('desc'); // 'asc' | 'desc'
@@ -94,6 +95,18 @@ export default function StockHeatmapTable({
 
   const hasMoreRows = defaultLimit && filteredStocks.length > defaultLimit;
 
+  const sortProps = key => ({
+    tabIndex: 0,
+    'aria-sort': sortKey === key ? (sortDir === 'desc' ? 'descending' : 'ascending') : 'none',
+    onClick: () => handleSort(key),
+    onKeyDown: event => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        handleSort(key);
+      }
+    },
+  });
+
   return (
     <div className="heatmap-card">
       {/* ── Table Header & Controls ───────────────────────── */}
@@ -106,10 +119,10 @@ export default function StockHeatmapTable({
         {showControls && (
           <div className="heatmap-controls">
             <div className="heatmap-search-wrap">
-              <span className="heatmap-search-icon">🔍</span>
               <input
                 type="text"
-                placeholder="Filter stock or tag..."
+                aria-label="Filter by name, symbol or tag"
+                placeholder="Symbol, name or tag"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="heatmap-search-input"
@@ -119,6 +132,7 @@ export default function StockHeatmapTable({
                   type="button"
                   onClick={() => setSearchQuery('')}
                   className="heatmap-search-clear"
+                  aria-label="Clear search"
                 >
                   ✕
                 </button>
@@ -162,7 +176,6 @@ export default function StockHeatmapTable({
       {/* ── Main Stock Matrix Table ───────────────────────── */}
       {displayedStocks.length === 0 ? (
         <div className="heatmap-empty-state">
-          <span className="empty-icon">📈</span>
           <p>{searchQuery ? 'No stocks matching your search query.' : 'No stock data available yet.'}</p>
         </div>
       ) : (
@@ -172,7 +185,7 @@ export default function StockHeatmapTable({
               <tr>
                 <th
                   className={`col-stock-symbol ${sortKey === 'symbol' ? 'sorted' : ''}`}
-                  onClick={() => handleSort('symbol')}
+                  {...sortProps('symbol')}
                 >
                   <div className="th-content">
                     <span>STOCK</span>
@@ -184,7 +197,7 @@ export default function StockHeatmapTable({
 
                 <th
                   className={`col-stock-ltp ${sortKey === 'ltp' ? 'sorted' : ''}`}
-                  onClick={() => handleSort('ltp')}
+                  {...sortProps('ltp')}
                 >
                   <div className="th-content right">
                     <span>LTP (₹)</span>
@@ -195,20 +208,8 @@ export default function StockHeatmapTable({
                 </th>
 
                 <th
-                  className={`col-52w ${sortKey === 'drawdown_52w_high' ? 'sorted' : ''}`}
-                  onClick={() => handleSort('drawdown_52w_high')}
-                >
-                  <div className="th-content center">
-                    <span className="th-multiline">52W<br />HIGH</span>
-                    {sortKey === 'drawdown_52w_high' && (
-                      <span className="sort-indicator">{sortDir === 'desc' ? '↓' : '↑'}</span>
-                    )}
-                  </div>
-                </th>
-
-                <th
                   className={`col-return ${sortKey === 'return_1d' ? 'sorted' : ''}`}
-                  onClick={() => handleSort('return_1d')}
+                  {...sortProps('return_1d')}
                 >
                   <div className="th-content center">
                     <span>1D</span>
@@ -219,8 +220,20 @@ export default function StockHeatmapTable({
                 </th>
 
                 <th
+                  className={`col-52w ${sortKey === 'drawdown_52w_high' ? 'sorted' : ''}`}
+                  {...sortProps('drawdown_52w_high')}
+                >
+                  <div className="th-content center">
+                    <span className="th-multiline">From<br />52W high</span>
+                    {sortKey === 'drawdown_52w_high' && (
+                      <span className="sort-indicator">{sortDir === 'desc' ? '↓' : '↑'}</span>
+                    )}
+                  </div>
+                </th>
+
+                <th
                   className={`col-return ${sortKey === 'return_1w' ? 'sorted' : ''}`}
-                  onClick={() => handleSort('return_1w')}
+                  {...sortProps('return_1w')}
                 >
                   <div className="th-content center">
                     <span>1W</span>
@@ -232,7 +245,7 @@ export default function StockHeatmapTable({
 
                 <th
                   className={`col-return ${sortKey === 'return_1m' ? 'sorted' : ''}`}
-                  onClick={() => handleSort('return_1m')}
+                  {...sortProps('return_1m')}
                 >
                   <div className="th-content center">
                     <span>1M</span>
@@ -244,7 +257,7 @@ export default function StockHeatmapTable({
 
                 <th
                   className={`col-return ${sortKey === 'return_3m' ? 'sorted' : ''}`}
-                  onClick={() => handleSort('return_3m')}
+                  {...sortProps('return_3m')}
                 >
                   <div className="th-content center">
                     <span>3M</span>
@@ -256,7 +269,7 @@ export default function StockHeatmapTable({
 
                 <th
                   className={`col-return ${sortKey === 'return_6m' ? 'sorted' : ''}`}
-                  onClick={() => handleSort('return_6m')}
+                  {...sortProps('return_6m')}
                 >
                   <div className="th-content center">
                     <span>6M</span>
@@ -268,10 +281,10 @@ export default function StockHeatmapTable({
 
                 <th
                   className={`col-return ${sortKey === 'return_1y' ? 'sorted' : ''}`}
-                  onClick={() => handleSort('return_1y')}
+                  {...sortProps('return_1y')}
                 >
                   <div className="th-content center">
-                    <span>1YR*</span>
+                    <span>1Y</span>
                     {sortKey === 'return_1y' && (
                       <span className="sort-indicator">{sortDir === 'desc' ? '↓' : '↑'}</span>
                     )}
@@ -280,10 +293,10 @@ export default function StockHeatmapTable({
 
                 <th
                   className={`col-return ${sortKey === 'return_2y' ? 'sorted' : ''}`}
-                  onClick={() => handleSort('return_2y')}
+                  {...sortProps('return_2y')}
                 >
                   <div className="th-content center">
-                    <span>2YR*</span>
+                    <span>2Y</span>
                     {sortKey === 'return_2y' && (
                       <span className="sort-indicator">{sortDir === 'desc' ? '↓' : '↑'}</span>
                     )}
@@ -292,7 +305,7 @@ export default function StockHeatmapTable({
 
                 <th
                   className={`col-stock-vol ${sortKey === 'volume' ? 'sorted' : ''}`}
-                  onClick={() => handleSort('volume')}
+                  {...sortProps('volume')}
                 >
                   <div className="th-content right">
                     <span>VOLUME</span>
@@ -344,22 +357,22 @@ export default function StockHeatmapTable({
                       {stock.ltp != null ? `₹${Number(stock.ltp).toLocaleString('en-IN')}` : '—'}
                     </td>
 
-                    {/* 52W High Cell */}
+                    {/* 1D Return Cell */}
                     <td className="cell-matrix">
-                      {stock.drawdown_52w_high != null ? (
-                        <div className={`matrix-cell-badge ${high52Style.className}`}>
-                          {formatPercent(stock.drawdown_52w_high, false)}
+                      {stock.return_1d != null ? (
+                        <div className={`matrix-cell-badge ${ret1DStyle.className}`}>
+                          {formatPercent(stock.return_1d, false)}
                         </div>
                       ) : (
                         <div className="matrix-cell-empty">—</div>
                       )}
                     </td>
 
-                    {/* 1D Return Cell */}
+                    {/* 52W High Cell */}
                     <td className="cell-matrix">
-                      {stock.return_1d != null ? (
-                        <div className={`matrix-cell-badge ${ret1DStyle.className}`}>
-                          {formatPercent(stock.return_1d, false)}
+                      {stock.drawdown_52w_high != null ? (
+                        <div className={`matrix-cell-badge ${high52Style.className}`}>
+                          {formatPercent(stock.drawdown_52w_high, false)}
                         </div>
                       ) : (
                         <div className="matrix-cell-empty">—</div>
@@ -410,7 +423,7 @@ export default function StockHeatmapTable({
                       )}
                     </td>
 
-                    {/* 1YR* Return Cell */}
+                    {/* 1Y Return Cell */}
                     <td className="cell-matrix">
                       {stock.return_1y != null ? (
                         <div className={`matrix-cell-badge ${ret1YStyle.className}`}>
@@ -421,7 +434,7 @@ export default function StockHeatmapTable({
                       )}
                     </td>
 
-                    {/* 2YR* Return Cell */}
+                    {/* 2Y Return Cell */}
                     <td className="cell-matrix">
                       {stock.return_2y != null ? (
                         <div className={`matrix-cell-badge ${ret2YStyle.className}`}>

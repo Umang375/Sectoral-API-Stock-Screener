@@ -1,13 +1,19 @@
 """Read APIs for transparent screener candidate intelligence."""
 
 from datetime import date, timedelta
+import math
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlmodel import func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from app.config import get_settings
 from app.database import get_session
-from app.models.intelligence import CandidateScore, ScreenerSignal, StockForecast
+from app.models.returns import TagDailyReturns
+from app.models.tag import Tag
+from app.services.tag_policy import active_ids
+from app.services.tag_forecasting import trading_week
+from app.models.intelligence import CandidateScore, ScreenerSignal, StockForecast, TagForecast
 from app.models.screener import Screener
 from app.models.stock import Stock
 from app.schemas.intelligence import CandidateResponse, ScreenerPerformanceResponse
@@ -115,3 +121,48 @@ async def get_screener_performance(
             "the smoothed rate is not a forecast or investment guarantee."
         ),
     )
+
+@router.get("/tag-forecasts")
+async def tag_forecasts(
+    session: AsyncSession = Depends(get_session),
+    label: str | None = None,
+) -> dict:
+    """Latest published week for the dashboard or a single tag's last 12 forecasts."""
+    settings = get_settings()
+    version = TagForecast.model_version == settings.TIMESFM_MODEL_ID
+    stmt = select(TagForecast, Tag.label).join(Tag, Tag.id == TagForecast.tag_id).where(version)
+    if label:
+        stmt = stmt.where(Tag.label == label.lower()).order_by(TagForecast.week_start.desc()).limit(12)
+    else:
+        latest = select(func.max(TagForecast.week_start)).where(version).scalar_subquery()
+        stmt = stmt.where(TagForecast.week_start == latest, Tag.id.in_(active_ids())).order_by(TagForecast.predicted_return_pct.desc())
+    rows = (await session.exec(stmt)).all()
+    actual = {}
+    if rows:
+        daily = select(TagDailyReturns).where(
+            TagDailyReturns.tag_id.in_([f.tag_id for f, _ in rows]),
+            TagDailyReturns.snapshot_date >= min(f.week_start for f, _ in rows),
+            TagDailyReturns.snapshot_date <= max(f.week_end for f, _ in rows),
+        )
+        for row in (await session.exec(daily)).all():
+            actual[row.tag_id, row.snapshot_date] = row.avg_return_pct
+    items = []
+    for forecast, name in rows:
+        days = trading_week(forecast.week_start)
+        values = [actual.get((forecast.tag_id, day)) for day in days]
+        realised = None
+        if len(days) == forecast.sessions and None not in values:
+            realised = round((math.prod(1 + v / 100 for v in values) - 1) * 100, 4)
+        items.append({
+            "label": name, "week_start": forecast.week_start, "week_end": forecast.week_end,
+            "sessions": forecast.sessions, "as_of_date": forecast.as_of_date,
+            "predicted_return_pct": forecast.predicted_return_pct,
+            "short_history": forecast.observations < 60,
+            "realised_return_pct": realised, "observations": forecast.observations,
+        })
+    return {
+        "enabled": settings.TIMESFM_ENABLED or settings.TIMESFM_EXTERNAL_ENABLED,
+        "min_sessions": settings.TIMESFM_MIN_CONTEXT,
+        "min_contributors": settings.TIMESFM_MIN_CONTRIBUTORS,
+        "items": items,
+    }
