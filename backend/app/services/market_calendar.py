@@ -10,6 +10,7 @@ import logging
 from typing import Any
 
 import httpx
+from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -23,7 +24,7 @@ UPSTOX_HOLIDAYS_URL = "https://api.upstox.com/v2/market/holidays"
 # In-memory cached set of trading holidays for O(1) performance
 _HOLIDAY_CACHE: set[date] = set()
 
-# Built-in baseline seed (2024-2026) ensuring instant offline boot
+# Weekday closures for regular equity sessions. Weekends are handled separately.
 BASELINE_HOLIDAYS_SEED: dict[date, str] = {
     # 2024
     date(2024, 1, 22): "Special Holiday",
@@ -73,6 +74,18 @@ BASELINE_HOLIDAYS_SEED: dict[date, str] = {
     date(2026, 11, 10): "Diwali-Balipratipada",
     date(2026, 11, 24): "Guru Nanak Jayanti",
     date(2026, 12, 25): "Christmas",
+    # NSE/CMTR/78111, 22 December 2026. Excludes special Muhurat trading.
+    # https://nsearchives.nseindia.com/content/circulars/CMTR78111.pdf
+    date(2027, 1, 26): "Republic Day",
+    date(2027, 3, 10): "Id-Ul-Fitr",
+    date(2027, 3, 22): "Holi",
+    date(2027, 3, 26): "Good Friday",
+    date(2027, 4, 14): "Ambedkar Jayanti",
+    date(2027, 4, 15): "Ram Navami",
+    date(2027, 4, 19): "Mahavir Jayanti",
+    date(2027, 5, 17): "Bakri Id",
+    date(2027, 6, 16): "Muharram",
+    date(2027, 10, 29): "Diwali Laxmi Pujan",
 }
 
 
@@ -126,25 +139,18 @@ def get_anchor_trading_date(ref_date: date, target_calendar_days: int) -> date:
 
 
 async def seed_baseline_holidays(session: AsyncSession) -> int:
-    """Seed baseline holidays into database if market_holidays table is empty."""
-    stmt = select(MarketHoliday.id).limit(1)
-    res = await session.exec(stmt)
-    if res.first():
-        return 0
-
-    logger.info("Seeding %d baseline market holidays into database...", len(BASELINE_HOLIDAYS_SEED))
-    for h_date, desc in BASELINE_HOLIDAYS_SEED.items():
-        session.add(
-            MarketHoliday(
-                holiday_date=h_date,
-                description=desc,
-                holiday_type="TRADING_HOLIDAY",
-                closed_exchanges="NSE,BSE",
-                year=h_date.year,
-            )
-        )
+    """Add missing dates on upgrades without replacing existing exchange records."""
+    rows = [
+        dict(holiday_date=day, description=name, holiday_type="TRADING_HOLIDAY",
+             closed_exchanges="NSE,BSE", year=day.year)
+        for day, name in BASELINE_HOLIDAYS_SEED.items()
+    ]
+    stmt = insert(MarketHoliday).values(rows).on_conflict_do_nothing(
+        index_elements=[MarketHoliday.holiday_date]
+    ).returning(MarketHoliday.id)
+    added = len((await session.execute(stmt)).scalars().all())
     await session.commit()
-    return len(BASELINE_HOLIDAYS_SEED)
+    return added
 
 
 async def load_market_calendar_cache(session: AsyncSession) -> int:

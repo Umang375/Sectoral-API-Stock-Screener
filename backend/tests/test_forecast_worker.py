@@ -20,13 +20,14 @@ from sqlmodel import Session, create_engine, select
 
 from app.config import Settings, get_settings
 from app.database import get_session
+from app.models.calendar import MarketHoliday
 from app.models.intelligence import TagForecast
 from app.models.returns import TagDailyReturns
 from app.models.tag import TagState
 from app.routers import forecast_worker, intelligence
 from app.services.forecasting import ForecastEstimate, ForecastUnavailable
-from app.services.market_calendar import BASELINE_HOLIDAYS_SEED, covers_forecast_weeks
-from app.services.tag_forecasting import IST, context_dates, forecast_week
+from app.services.market_calendar import BASELINE_HOLIDAYS_SEED, covers_forecast_weeks, seed_baseline_holidays
+from app.services.tag_forecasting import IST, context_dates, forecast_week, next_week
 from scripts import timesfm_worker as worker
 
 PREFIX = "/api/internal/tag-forecasts/"
@@ -148,13 +149,27 @@ class WorkerAPITests(unittest.TestCase):
         self.assertFalse(self.db.exec(select(TagForecast)).all())
 
     def test_calendar_across_new_year(self):
-        self.assertFalse(covers_forecast_weeks(date(2026, 12, 24)))
         self.clock.return_value = datetime(2026, 12, 24, 20, tzinfo=IST)
-        self.assertEqual(self.prepare()["status"], "calendar_unavailable")
+        self.assertTrue(covers_forecast_weeks(date(2026, 12, 24)))
+        self.assertEqual(self.prepare()["target_sessions"][-1], "2027-01-01")
+        self.assertEqual(next_week(date(2027, 3, 19)), [date(2027, 3, d) for d in (23, 24, 25)])
         with patch("app.services.market_calendar._HOLIDAY_CACHE",
-                   set(BASELINE_HOLIDAYS_SEED) | {date(2027, 1, 1)}):
+                   {day for day in BASELINE_HOLIDAYS_SEED if day.year < 2027}):
+            self.assertEqual(self.prepare()["status"], "calendar_unavailable")
+        with patch("app.services.market_calendar._HOLIDAY_CACHE",
+                   {day for day in BASELINE_HOLIDAYS_SEED if day.year < 2027} | {date(2027, 1, 1)}):
             self.settings.TIMESFM_VERIFIED_CALENDAR_YEARS = "2027"
             self.assertEqual(len(self.prepare()["target_sessions"]), 4)
+
+    def test_calendar_upgrade_is_idempotent_and_preserves_existing_data(self):
+        MarketHoliday.__table__.create(self.db.get_bind())
+        self.db.add(MarketHoliday(holiday_date=date(2026, 12, 25), description="Existing", year=2026))
+        self.db.commit()
+        self.assertEqual(asyncio.run(seed_baseline_holidays(self.session)), len(BASELINE_HOLIDAYS_SEED) - 1)
+        self.assertEqual(asyncio.run(seed_baseline_holidays(self.session)), 0)
+        days = {row.holiday_date: row.description for row in self.db.exec(select(MarketHoliday))}
+        self.assertEqual(days[date(2026, 12, 25)], "Existing")
+        self.assertIn(date(2027, 3, 26), days)
 
     def test_stale_close_and_short_history(self):
         self.db.connection().exec_driver_sql("DELETE FROM daily_snapshots WHERE stock_id=1 "

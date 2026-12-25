@@ -182,7 +182,10 @@ Both modes default off. Use exactly one when enabling forecasts.
    `20261221_01`. The current head is `20261221_02`. Confirm the unique
    constraint exists on tag ID, target week start and model version.
 3. Verify the cached equity holidays in `market_holidays` for the source and
-   target weeks against the exchange calendar. The bundled seed ends in 2026.
+   target weeks against the exchange calendar. The bundled seed includes
+   [NSE regular trading holidays through 2027](https://nsearchives.nseindia.com/content/circulars/CMTR78111.pdf).
+   Startup inserts missing dates without overwriting existing records.
+   Special Muhurat sessions are outside the regular trading calendar.
    A missing or partial year stops the worker. For new or corrected years,
    load and check the full year, then set `TIMESFM_VERIFIED_CALENDAR_YEARS`
    to the verified comma-separated years and refresh the API cache by
@@ -240,9 +243,13 @@ Both modes default off. Use exactly one when enabling forecasts.
   `data_not_ready` means no usable closing-day screener quote. Inspect
   ingestion if retries exhaust. `calendar_unavailable` requires calendar
   verification. The 35-minute timeout covers installation and inference.
+- The [first synthetic CPU smoke test](https://github.com/Umang375/Sectoral-API-Stock-Screener/actions/runs/51818889541)
+  on 25 December 2026 completed in 46 seconds including setup. The model step
+  took 7.68 seconds and peaked at 2,171,724 KiB RSS. Both synthetic horizons
+  passed. Measure a representative full batch separately.
 - Record total duration, billed minutes, peak RSS, eligible, predicted,
   inserted, already saved and failures for the first smoke, skip and full
-  publish runs. Runtime, peak memory, actual model accuracy, EC2 TLS,
+  publish runs. Full-batch runtime, peak memory, actual model accuracy, EC2 TLS,
   live migration state, account allowance and staging persistence are
   unverified until measured in their respective environments.
 - **Rollback** — disable the workflow and schedule variable, turn off
