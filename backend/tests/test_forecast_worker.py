@@ -236,6 +236,14 @@ class WorkerAPITests(unittest.TestCase):
 
 
 class WorkerTests(unittest.TestCase):
+    @patch.dict(os.environ, FORECAST_API_URL="https://example.org:8000",
+                FORECAST_WORKER_TOKEN="dummy", FORECAST_CA_B64="invalid!")
+    @patch.object(worker, "HTTPSConnection")
+    def test_bad_private_issuer_never_falls_back_to_public_trust(self, connection):
+        with self.assertRaises(ValueError):
+            worker.post("prepare", {})
+        connection.assert_not_called()
+
     def test_provider_compounds_once_and_reuses_loaded_model(self):
         import numpy as np
 

@@ -54,7 +54,7 @@ services:
       TZ: Asia/Kolkata
     ports:
       # Existing deployments retain their binding. Use loopback behind a host TLS proxy.
-      - "${API_BIND_ADDRESS:-0.0.0.0}:8000:8000"
+      - "${API_BIND_ADDRESS:-0.0.0.0}:${API_HOST_PORT:-8000}:8000"
     depends_on:
       postgres:
         condition: service_healthy

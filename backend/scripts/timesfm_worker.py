@@ -2,12 +2,14 @@
 
 import argparse
 import asyncio
+import base64
 from dataclasses import dataclass
 from http.client import HTTPException, HTTPSConnection
 import json
 import math
 import os
 from pathlib import Path
+import ssl
 import sys
 import time
 from urllib.parse import urlsplit
@@ -40,11 +42,17 @@ def post(operation: str, data: dict) -> dict:
     headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json",
                "Cache-Control": "no-store"}
     body = json.dumps(data, allow_nan=False, separators=(",", ":")).encode()
+    ca = os.environ.get("FORECAST_CA_B64")
+    # A dedicated installation may trust only its own issuer. Keep hostname,
+    # chain and expiry verification enabled for both trust configurations.
+    context = ssl.create_default_context(
+        cadata=base64.b64decode(ca, validate=True).decode("ascii") if ca else None
+    )
     for delay in (0, 15, 45, 90):
         if delay:
             time.sleep(delay)
         # HTTPSConnection verifies the server certificate and never follows redirects.
-        conn = HTTPSConnection(base.hostname, base.port, timeout=60)
+        conn = HTTPSConnection(base.hostname, base.port, timeout=60, context=context)
         try:
             conn.request("POST", "/api/internal/tag-forecasts/" + operation, body, headers)
             response = conn.getresponse()

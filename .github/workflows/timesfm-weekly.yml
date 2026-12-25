@@ -54,6 +54,7 @@ jobs:
         if: inputs.mode != 'smoke'
         env:
           FORECAST_API_URL: ${{ vars.FORECAST_API_URL }}
+          FORECAST_CA_B64: ${{ vars.FORECAST_CA_B64 }}
           FORECAST_WORKER_TOKEN: ${{ secrets.FORECAST_WORKER_TOKEN }}
         run: |
           flags=()
@@ -86,6 +87,7 @@ jobs:
         if: env.PUBLISH == 'true'
         env:
           FORECAST_API_URL: ${{ vars.FORECAST_API_URL }}
+          FORECAST_CA_B64: ${{ vars.FORECAST_CA_B64 }}
           FORECAST_WORKER_TOKEN: ${{ secrets.FORECAST_WORKER_TOKEN }}
         run: |
           if [[ -f "$TIMESFM_WORKDIR/inputs.json" ]]; then

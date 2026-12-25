@@ -191,7 +191,7 @@ Both modes default off. Use exactly one when enabling forecasts.
    to the verified comma-separated years and refresh the API cache by
    restarting the service. A year with no loaded holidays still fails.
    Recheck around New Year and after exchange notices.
-4. Verify a trusted HTTPS origin with a valid public certificate. A Docker
+4. Verify a trusted HTTPS origin with a valid certificate. A Docker
    port mapping provides no TLS. For a host reverse proxy, set
    `API_BIND_ADDRESS=127.0.0.1` in the Compose env file and restrict direct
    access to port 8000. Set `FORWARDED_ALLOW_IPS` to the exact trusted proxy
@@ -202,6 +202,7 @@ Both modes default off. Use exactly one when enabling forecasts.
    over HTTPS without redirects. An unauthenticated POST to the exact
    prepare route should yield 404 while disabled and 401 after enablement.
    Never send a token to test an unknown host or an HTTP endpoint.
+   See the single-port option below for a dedicated private issuer.
 5. Protect the repository default branch and restrict the
    [GitHub environment](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
    `timesfm-production` to that branch only. Check that the account and
@@ -213,6 +214,34 @@ Both modes default off. Use exactly one when enabling forecasts.
    `.env.prod` entry. Do not commit, print or reuse the token.
    Keep `timesfm-smoke` free of secrets. Leave the repository variable
    `TIMESFM_WEEKLY_ENABLED` unset until rollout is complete.
+
+#### Single-port EC2 deployment
+
+The optional `docker-compose.timesfm.yml` overlay uses HAProxy to serve
+the legacy HTTP app and the HTTPS forecasting API on port 8000. The
+internal worker paths reject plaintext. Public application traffic still
+uses HTTP. Only health and the two worker endpoints are served over TLS.
+
+- In the production env file set `API_BIND_ADDRESS=127.0.0.1`,
+  `API_HOST_PORT=18000` and `FORWARDED_ALLOW_IPS` to the verified Docker
+  bridge gateway for this host. Ports 18000, 18081 and 18443 must remain
+  local. Keep the startup file and backup directory private.
+- Place the server certificate and key in `~/.sectoral-timesfm/server.pem`
+  on the host, readable only by proxy UID 99. Use a server certificate with
+  an IP subject alternative name matching the endpoint. Keep the private
+  issuer's public certificate in `~/.sectoral-timesfm/issuer.crt`.
+- In the branch-restricted GitHub environment use the exact HTTPS origin
+  including port 8000 and set `FORECAST_CA_B64` to single-line base64 of the
+  public issuer PEM. Never upload a private key. The worker verifies the
+  server name, dates and trust chain. Without this variable it uses normal
+  public trust. A change in the EC2 public IP requires a new certificate.
+- For future deployments include both files in the same Compose project
+  with `docker compose --env-file .env.prod -f docker-compose.prod.yml -f docker-compose.timesfm.yml up -d --build --no-deps api forecast-proxy`.
+  Check both health endpoints. Rotate the certificate before expiry
+  (initial server certificate expires 25 December 2027). Recreate the
+  proxy after replacing a bind-mounted certificate, update the public
+  trust variable, and run a dry run. Keep this proxy running during a
+  forecast-only rollback so existing HTTP clients retain their endpoint.
 
 #### Run and verify
 
