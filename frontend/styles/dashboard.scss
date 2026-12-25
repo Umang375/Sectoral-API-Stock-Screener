@@ -64,12 +64,28 @@
 
 .short-history { display: block; color: #93550d; font-size: 11px; }
 .review-link { color: #135a65; font-weight: 600; font-size: 14px; }
+.eligibility-link { display: inline-block; margin: 0 18px 8px; font-size: 13px; color: #135a65; font-weight: 600; }
+.eligibility {
+  margin-bottom: 16px;
+  scroll-margin-top: 88px;
+  .section-head { flex-wrap: wrap; gap: 6px; }
+}
+.eligibility-filters {
+  display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 18px 15px;
+  button {
+    cursor: pointer; border-radius: 5px; background: white; color: #284656;
+    border: 1px solid var(--rule); font-size: 13px; padding: 7px 10px;
+    b { margin-left: 5px; font-variant-numeric: tabular-nums; }
+    &:hover { background: var(--wash); }
+    &[aria-pressed=true] { color: white; background: #155661; border-color: #155661; }
+  }
+}
 .registry {
   display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 16px; align-items: start;
   .scroll, .sector-list { max-height: 62vh; overflow: auto; }
   .section-head { flex-wrap: wrap; gap: 10px; }
   .ledger td:first-child, .ledger td:last-child { white-space: normal; overflow-wrap: anywhere; min-width: 140px; }
-  td:first-child small { display: block; margin-top: 3px; color: $text-muted; }
+  td:first-child small, .forecast-reason small { display: block; margin-top: 3px; color: $text-muted; }
   td:last-child { color: $text-secondary; }
 }
 .registry-controls {

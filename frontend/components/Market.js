@@ -28,6 +28,7 @@ export function Forecasts({ data, history = false, tags }) {
         <h2>Weekly forecasts</h2>
         <small>TimesFM · Experimental</small>
       </div>
+      {!history && <Link href="/tags/manage#eligibility" className="eligibility-link">Check tag eligibility →</Link>}
       {!history && first && <p className="week">{shortDate(first.week_start)} – {shortDate(first.week_end)} · {first.sessions} sessions</p>}
       {!first ? (
         <>

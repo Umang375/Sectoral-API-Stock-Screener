@@ -21,13 +21,16 @@ from sqlmodel import Session, create_engine, select
 from app.config import Settings, get_settings
 from app.database import get_session
 from app.models.calendar import MarketHoliday
-from app.models.intelligence import TagForecast
+from app.models.intelligence import MarketPrice, TagForecast
 from app.models.returns import TagDailyReturns
 from app.models.tag import TagState
 from app.routers import forecast_worker, intelligence
 from app.services.forecasting import ForecastEstimate, ForecastUnavailable
 from app.services.market_calendar import BASELINE_HOLIDAYS_SEED, covers_forecast_weeks, seed_baseline_holidays
 from app.services.tag_forecasting import IST, context_dates, forecast_week, next_week
+from app.services.tag_forecasting import forecast_eligibility
+from app.services.price_repair import parse_closes, price_gaps, save_closes, repair_prices
+from app.services.tag_policy import catalog
 from scripts import timesfm_worker as worker
 
 PREFIX = "/api/internal/tag-forecasts/"
@@ -41,6 +44,9 @@ class Database:
 
     async def exec(self, stmt):
         return self.db.exec(stmt)
+
+    def add(self, row):
+        self.db.add(row)
 
     async def execute(self, stmt):
         return self.db.execute(stmt)
@@ -73,14 +79,14 @@ class WorkerAPITests(unittest.TestCase):
         self.addCleanup(engine.dispose)
         with engine.begin() as db:
             db.exec_driver_sql("CREATE TABLE tags(id INTEGER PRIMARY KEY, label TEXT)")
-            db.exec_driver_sql("CREATE TABLE stocks(id INTEGER PRIMARY KEY, is_active BOOLEAN)")
+            db.exec_driver_sql("CREATE TABLE stocks(id INTEGER PRIMARY KEY, is_active BOOLEAN, symbol TEXT)")
             db.exec_driver_sql("CREATE TABLE stock_tags(tag_id INTEGER, stock_id INTEGER, tagged_on DATE)")
             db.exec_driver_sql("CREATE TABLE daily_snapshots(id INTEGER PRIMARY KEY, stock_id INTEGER, "
                                "snapshot_date DATE, created_at INTEGER, change_pct FLOAT, ltp FLOAT, raw_data JSON)")
-            for model in (TagState, TagForecast, TagDailyReturns):
+            for model in (TagState, TagForecast, TagDailyReturns, MarketPrice):
                 model.__table__.create(db)
             db.exec_driver_sql("INSERT INTO tags VALUES (1,'example'),(2,'second')")
-            db.exec_driver_sql("INSERT INTO stocks VALUES (1,1),(2,1),(3,1)")
+            db.exec_driver_sql("INSERT INTO stocks VALUES (1,1,'ONE'),(2,1,'TWO'),(3,1,'THREE')")
             db.exec_driver_sql("INSERT INTO stock_tags SELECT tags.id, stocks.id, '2026-01-01' FROM tags, stocks")
             for day in context_dates(FRIDAY, 20):
                 db.exec_driver_sql("INSERT INTO daily_snapshots (stock_id,snapshot_date,created_at,change_pct,ltp) "
@@ -104,6 +110,64 @@ class WorkerAPITests(unittest.TestCase):
 
     def submit(self, payload):
         return self.client.post(PREFIX + "submit", json=payload)
+
+    def eligibility(self):
+        items = asyncio.run(catalog(self.session))
+        with patch("app.services.tag_forecasting.market_now", return_value=self.clock.return_value):
+            result = asyncio.run(forecast_eligibility(self.session, self.settings, items))
+        self.assertEqual(result["as_of"], FRIDAY)
+        return items[0]["forecast"]
+
+    def test_repair_restores_eligibility_and_preserves_screeners(self):
+        day = date(2026, 12, 9)
+        sql = self.db.connection().exec_driver_sql
+        sql("DELETE FROM daily_snapshots WHERE stock_id=1 AND snapshot_date='2026-12-09'")
+        self.db.commit()
+        self.assertEqual(self.prepare()["status"], "insufficient_history")
+        self.assertEqual(self.eligibility(), dict(status="Coverage gap", sessions=7, gap=day, contributors=2))
+        rows = [dict(stock_id=i, price_date=day, close=100, change_pct=4, source="nse_bhavcopy", volume=55)
+                for i in [1, 2, 3]]
+        self.assertEqual(asyncio.run(save_closes(self.session, day, rows)), 3)
+        rows[0]["change_pct"] = 90
+        self.assertEqual(asyncio.run(save_closes(self.session, day, rows)), 0)
+        self.assertEqual(self.db.connection().exec_driver_sql("SELECT COUNT(*) FROM daily_snapshots").scalar(), 59)
+        self.assertEqual(asyncio.run(price_gaps(self.session, [day, date(2026, 12, 12)])), {})
+        aggregate = self.db.exec(select(TagDailyReturns)).first()
+        self.assertEqual((aggregate.stock_count, aggregate.avg_return_pct), (3, 3))
+        self.assertEqual(self.eligibility(), dict(status="Eligible", sessions=20))
+        payload = self.prepare()
+        self.assertEqual(payload["status"], "ready")
+        self.assertAlmostEqual(payload["items"][0]["log_returns"][-8], math.log1p(.03))
+        self.assertEqual(self.submit(asyncio.run(worker.infer(payload, fake_provider()))).status_code, 200)
+        self.assertEqual(self.eligibility(), dict(status="Published", sessions=20))
+
+    def test_archive_alone_confirms_close_and_repair_skips_complete_dates(self):
+        self.db.connection().exec_driver_sql("DELETE FROM daily_snapshots WHERE snapshot_date='2026-12-18'")
+        self.db.commit()
+        self.assertEqual(self.prepare()["status"], "data_not_ready")
+        content = (b"SYMBOL, SERIES, DATE1, PREV_CLOSE, CLOSE_PRICE, TTL_TRD_QNTY\n"
+                   b"ONE, EQ, 18-Dec-2026, 100, 101, 50\nTWO, BE, 18-Dec-2026, 100, 102, 1\n"
+                   b"THREE, EQ, 18-Dec-2026, 100, 103, 300\n")
+        with patch("app.services.price_repair.httpx.AsyncClient") as client:
+            get = client.return_value.__aenter__.return_value.get
+            get.return_value = MagicMock(content=content)
+            days = [FRIDAY, FRIDAY + timedelta(days=1), date(2026, 12, 25)]
+            self.assertEqual(asyncio.run(repair_prices(self.session, days, dry_run=True))[0]["saved"], 0)
+            self.assertEqual(self.prepare()["status"], "data_not_ready")
+            self.assertEqual(asyncio.run(repair_prices(self.session, days))[0]["saved"], 3)
+            self.assertEqual(asyncio.run(repair_prices(self.session, days)), [])
+            self.assertEqual(get.await_count, 2)
+        self.assertEqual(self.prepare()["status"], "ready")
+
+    def test_ambiguous_untraded_bad_and_wrong_day_closes_are_rejected(self):
+        content = (b"SYMBOL, SERIES, DATE1, PREV_CLOSE, CLOSE_PRICE, TTL_TRD_QNTY\n"
+                   b"ONE, EQ, 18-Dec-2026, 1, 10, 1\nONE, BE, 18-Dec-2026, 1, 10, 1\n"
+                   b"TWO, EQ, 18-Dec-2026, 1, inf, 1\nTHREE, EQ, 18-Dec-2026, 1, 10, 0\n"
+                   b"FOUR, EQ, 18-Dec-2026, 0, 10, 1\n")
+        symbols = {"ONE": 1, "TWO": 2, "THREE": 3, "FOUR": 4}
+        self.assertEqual(parse_closes(content, FRIDAY, symbols), [])
+        with self.assertRaises(ValueError):
+            parse_closes(content, date(2026, 12, 17), symbols)
 
     def test_unauthenticated_worker_receives_no_inputs(self):
         del self.client.headers["authorization"]

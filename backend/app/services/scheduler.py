@@ -40,7 +40,8 @@ from app.redis_client import get_redis
 from app.services.chartlink_scraper import ChartlinkScraper
 from app.services.candidate_intelligence import CandidateIntelligenceService
 from app.services.gemini_tagger import GeminiTagger
-from app.services.tag_forecasting import forecast_week, market_now, next_week, publication_open
+from app.services.tag_forecasting import context_dates, forecast_week, market_now, next_week, publication_open
+from app.services.price_repair import repair_prices
 from app.services.tag_policy import market_day, refresh_catalog
 from app.services.history_fetcher import backfill_stocks_in_background
 from app.services.market_calendar import is_trading_day, sync_market_holidays_from_upstox
@@ -281,6 +282,20 @@ async def soft_delete_inactive_stocks(
 
 
 
+async def refresh_market_closes() -> None:
+    """Run independently of screeners, including a second attempt for late files."""
+    today = market_day()
+    if not is_trading_day(today):
+        return
+    days = context_dates(today, get_settings().TIMESFM_MIN_CONTEXT)
+    async with async_session_factory() as session:
+        report = await repair_prices(session, days, cache=await get_redis())
+        if not any(row["day"] == today and row.get("saved") for row in report):
+            # Other feeds can finish between the screener and this check.
+            await ReturnsCalculator().calculate_daily_tag_returns(session, today)
+        logger.info("NSE close coverage repairs: %s", report)
+
+
 async def refresh_tag_forecasts() -> None:
     settings = get_settings()
     if settings.TIMESFM_ENABLED:
@@ -389,7 +404,14 @@ def register_jobs() -> None:
         replace_existing=True,
     )
 
-    # Weekly returns: Monday, 7:00 AM IST
+    scheduler.add_job(
+        refresh_market_closes,
+        CronTrigger(hour=19, minute="15,35", day_of_week="mon-fri", timezone="Asia/Kolkata"),
+        id="refresh_market_closes",
+        name="NSE close coverage and gap repair",
+        replace_existing=True,
+    )
+
     scheduler.add_job(
         refresh_candidate_intelligence,
         CronTrigger(hour=19, minute=0, day_of_week="mon-fri", timezone="Asia/Kolkata"),

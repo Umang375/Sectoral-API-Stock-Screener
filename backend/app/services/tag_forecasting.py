@@ -13,11 +13,12 @@ from sqlmodel import func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.config import Settings
-from app.models.intelligence import TagForecast
+from app.models.intelligence import MarketPrice, TagForecast
 from app.models.stock import DailySnapshot
 from app.models.tag import Tag
 from app.services.forecasting import ForecastProvider, get_forecast_provider, predict_batch
 from app.services.market_calendar import covers_forecast_weeks, get_prior_trading_day, is_trading_day
+from app.services.market_quotes import NSE_SOURCE, daily_quotes, valid_price
 from app.services.tag_policy import PLACEHOLDERS, active_counts, memberships
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -58,33 +59,38 @@ def log_context(dates: list[date], returns: dict[date, float]) -> list[float]:
     return values[::-1]
 
 
-def tag_series_query(dates: list[date], minimum: int):
+def tag_series_query(dates: list[date], minimum: int, *, diagnostics: bool = False):
     # Legacy daily aggregates can include backfilled, pre-assignment prices.
     # Recompute from dated memberships, picking just one quote per stock/day.
-    snap = DailySnapshot
-    latest = (
-        select(snap.stock_id, snap.snapshot_date, snap.change_pct,
-               func.row_number().over(
-                   partition_by=(snap.stock_id, snap.snapshot_date),
-                   order_by=(snap.created_at.desc(), snap.id.desc()),
-               ).label("rn"))
-        .where(snap.snapshot_date.in_(dates)).subquery()
-    )
+    latest = daily_quotes(dates).subquery()
     links = memberships()
     counts = active_counts()
     quotes = latest.c
-    return (
+    query = (
         select(links.c.tag_id, quotes.snapshot_date, func.avg(quotes.change_pct))
         .select_from(latest)
         .join(links, links.c.stock_id == quotes.stock_id)
         .join(counts, counts.c.tag_id == links.c.tag_id)
         .join(Tag, Tag.id == links.c.tag_id)
-        .where(quotes.rn == 1, links.c.tagged_on <= quotes.snapshot_date,
+        .where(links.c.tagged_on <= quotes.snapshot_date,
                counts.c.stock_count >= minimum,
                Tag.label.not_in(sorted(PLACEHOLDERS)))
         .group_by(links.c.tag_id, quotes.snapshot_date)
-        .having(func.count(quotes.change_pct) >= minimum)
     )
+    if diagnostics:
+        return query.add_columns(func.count(quotes.change_pct))
+    return query.having(func.count(quotes.change_pct) >= minimum)
+
+
+def closing_quote(day: date):
+    s, p = DailySnapshot, MarketPrice
+    # A validated exchange file can confirm the close even if the screener failed.
+    return select(s.id).where(
+        s.snapshot_date == day, *valid_price(s.ltp, s.change_pct),
+        func.coalesce(s.raw_data["source"].as_string(), "") != "yahoo_finance_backfill",
+    ).union_all(select(p.id).where(
+        p.price_date == day, p.source == NSE_SOURCE, *valid_price(p.close, p.change_pct),
+    )).limit(1)
 
 
 def market_now() -> datetime:
@@ -101,6 +107,54 @@ def closing_day(now: datetime, retry: bool) -> date:
 def publication_open(day: date, target: list[date], now: datetime) -> bool:
     return bool(target and datetime.combine(day, CLOSE, IST) <= now
                 < datetime.combine(target[0], PREOPEN, IST))
+
+
+async def forecast_eligibility(session: AsyncSession, settings: Settings, items: list[dict]) -> dict:
+    """Explain the latest completed exchange week using the worker's minimum window."""
+    now = market_now()
+    day = closing_day(now, retry=True)
+    if not next_week(day):
+        day = get_prior_trading_day(day - timedelta(days=day.weekday()), inclusive=False)
+    target = next_week(day)
+    length = settings.TIMESFM_MIN_CONTEXT
+    minimum = settings.TIMESFM_MIN_CONTRIBUTORS
+    dates = context_dates(day, length)
+    enabled = settings.TIMESFM_EXTERNAL_ENABLED or settings.TIMESFM_ENABLED
+    if not target or not covers_forecast_weeks(day, settings.TIMESFM_VERIFIED_CALENDAR_YEARS):
+        return {}
+    saved = dict((await session.exec(select(TagForecast.tag_id, TagForecast.observations).where(
+        TagForecast.week_start == target[0], TagForecast.model_version == settings.TIMESFM_MODEL_ID
+    ))).all())
+    close_ready = (await session.exec(closing_quote(day))).first() is not None
+    counts = defaultdict(dict)
+    returns = defaultdict(dict)
+    query = tag_series_query(dates, minimum, diagnostics=True)
+    for key, observed, value, count in (await session.exec(query)).all():
+        counts[key][observed] = count
+        if count >= minimum:
+            returns[key][observed] = value
+    for item in items:
+        key = item["id"]
+        if key in saved:
+            detail = dict(status="Published", sessions=saved[key])
+        elif item["merged_into"] or item["status"] == "Archived":
+            detail = dict(status=item["status"])
+        elif item["label"] in PLACEHOLDERS:
+            detail = dict(status="Unclassified")
+        elif item["stock_count"] < minimum:
+            detail = dict(status="Too few stocks")
+        else:
+            streak = len(log_context(dates, returns[key]))
+            if streak < length:
+                gap = dates[-1 - streak]
+                detail = dict(status="Coverage gap", sessions=streak, gap=gap,
+                              contributors=counts[key].get(gap, 0))
+            else:
+                detail = dict(status="Eligible", sessions=length)
+        item["forecast"] = detail
+    return dict(as_of=day, week_start=target[0], week_end=target[-1], min_sessions=length,
+                min_contributors=minimum, enabled=enabled, close_ready=close_ready,
+                publication_open=publication_open(day, target, now))
 
 
 @dataclass
@@ -140,12 +194,7 @@ async def prepare_week(session: AsyncSession, day: date, settings: Settings, mod
         return batch
     if not target:
         return batch
-    close = select(DailySnapshot.id).where(
-        DailySnapshot.snapshot_date == day, DailySnapshot.change_pct.is_not(None),
-        DailySnapshot.ltp > 0,
-        func.coalesce(DailySnapshot.raw_data["source"].as_string(), "") != "yahoo_finance_backfill",
-    ).limit(1)
-    if (await session.exec(close)).first() is None:
+    if (await session.exec(closing_quote(day))).first() is None:
         batch.status = "data_not_ready"
         return batch
     batch.saved = set((await session.exec(select(TagForecast.tag_id).where(

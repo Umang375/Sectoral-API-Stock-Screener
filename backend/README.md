@@ -155,6 +155,21 @@ with 20–59 observations show **Short history**. This measures coverage only.
 Legacy memberships and prices may be incomplete. Actuals require every
 session in the target week.
 
+At 19:15 and 19:35 IST on trading days, the API checks active stocks across
+the minimum history window (20 sessions by default). For each incomplete
+date it downloads one NSE full bhavcopy, matches exact equity symbols and
+fills gaps in `market_prices`. The job preserves valid prices and never
+creates screener hits. Daily tag returns and TimesFM both use the latest
+valid snapshot per stock and day, with market prices filling gaps. A
+missing quote stays missing if the file is unavailable or ambiguous.
+
+From the backend directory, preview a bounded repair with
+`python -m scripts.repair_prices --start 2026-12-02 --end 2026-12-09`.
+Add `--apply` to commit each session and recalculate its daily tag returns.
+Check **Tag management → Forecast eligibility** for the last weekly cutoff.
+Rerunning within the publication window adds newly eligible tags and
+preserves previously published forecasts.
+
 Both modes default off. Use exactly one when enabling forecasts.
 
 - **External on EC2** — set `TIMESFM_EXTERNAL_ENABLED=true` only after the
@@ -269,7 +284,7 @@ uses HTTP. Only health and the two worker endpoints are served over TLS.
   **repository** variable `TIMESFM_WEEKLY_ENABLED=true`. Monitor the first
   scheduled job. Cron is `15 14 * * 1-5` UTC (19:45 IST). Non-final days,
   insufficient history and completed weeks skip model installation.
-  `data_not_ready` means no usable closing-day screener quote. Inspect
+  `data_not_ready` means no usable closing screener or NSE quote. Inspect
   ingestion if retries exhaust. `calendar_unavailable` requires calendar
   verification. The 35-minute timeout covers installation and inference.
 - The [first synthetic CPU smoke test](https://github.com/Umang375/Sectoral-API-Stock-Screener/actions/runs/51818889541)

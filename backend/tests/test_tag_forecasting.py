@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from sqlmodel import Session, create_engine
 
 from app.models.tag import TagState
-from app.models.intelligence import TagForecast
+from app.models.intelligence import MarketPrice, TagForecast
 from app.routers.intelligence import tag_forecasts
 from app.services.forecasting import ForecastEstimate
 from app.services.tag_forecasting import (
@@ -47,6 +47,7 @@ class WeeklyForecastTests(unittest.IsolatedAsyncioTestCase):
         with engine.begin() as db:
             db.exec_driver_sql("CREATE TABLE tags(id INTEGER, label TEXT)")
             TagState.__table__.create(db)
+            MarketPrice.__table__.create(db)
             db.exec_driver_sql("CREATE TABLE stocks(id INTEGER, is_active BOOLEAN)")
             db.exec_driver_sql("CREATE TABLE stock_tags(tag_id INTEGER, stock_id INTEGER, tagged_on DATE)")
             db.exec_driver_sql("CREATE TABLE daily_snapshots(id INTEGER, stock_id INTEGER, "
@@ -57,6 +58,7 @@ class WeeklyForecastTests(unittest.IsolatedAsyncioTestCase):
                                "(2,2,'2026-10-01'),(1,3,'2026-10-10')")
             db.exec_driver_sql("INSERT INTO daily_snapshots VALUES (1,1,'2026-10-09',1,50),"
                                "(2,1,'2026-10-09',2,3),(3,2,'2026-10-09',1,-1),(4,3,'2026-10-09',1,90)")
+            db.exec_driver_sql("ALTER TABLE daily_snapshots ADD COLUMN ltp FLOAT DEFAULT 100")
         with Session(engine) as session:
             day = date(2026, 10, 9)
             self.assertEqual(session.exec(tag_series_query([day], 2)).all(), [(1, day, 1.0)])

@@ -34,6 +34,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from app.models.returns import TagDailyReturns, TagWeeklyReturns, WeeklyReturns
 from app.models.stock import DailySnapshot, Stock
 from app.services.tag_policy import memberships
+from app.services.market_quotes import daily_quotes
 from app.services.market_calendar import get_expected_trading_days
 
 logger = logging.getLogger(__name__)
@@ -96,30 +97,15 @@ class ReturnsCalculator:
         Daily snapshots can exist once per screener, so each stock is first
         de-duplicated before its return is assigned to tags.
         """
-        snapshot_stmt = (
-            select(DailySnapshot)
-            .where(DailySnapshot.snapshot_date == snapshot_date)
-            .order_by(DailySnapshot.created_at.desc(), DailySnapshot.id.desc())
-        )
-        snapshot_result = await session.exec(snapshot_stmt)
-        snapshots_by_stock: dict[int, DailySnapshot] = {}
-        for snapshot in snapshot_result.all():
-            snapshots_by_stock.setdefault(snapshot.stock_id, snapshot)
-
-        if not snapshots_by_stock:
-            return 0
-
+        quotes = daily_quotes([snapshot_date]).subquery()
         links = memberships().c
-        tag_stmt = select(links.tag_id, links.stock_id).where(
-            links.tagged_on <= snapshot_date,
-            links.stock_id.in_(list(snapshots_by_stock))
-        )
+        tag_stmt = (select(links.tag_id, quotes.c.change_pct)
+                    .join(quotes, quotes.c.stock_id == links.stock_id)
+                    .where(links.tagged_on <= snapshot_date))
         tag_result = await session.exec(tag_stmt)
         returns_by_tag: dict[int, list[float]] = defaultdict(list)
-        for stock_tag in tag_result.all():
-            snapshot = snapshots_by_stock.get(stock_tag.stock_id)
-            if snapshot and snapshot.change_pct is not None:
-                returns_by_tag[stock_tag.tag_id].append(snapshot.change_pct)
+        for tag_id, value in tag_result.all():
+            returns_by_tag[tag_id].append(value)
 
         history = select(TagDailyReturns).where(TagDailyReturns.snapshot_date == snapshot_date)
         previous = {row.tag_id: row for row in (await session.exec(history)).all()}

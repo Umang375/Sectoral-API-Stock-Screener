@@ -15,6 +15,8 @@ from sqlmodel import func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.database import get_session
+from app.config import get_settings
+from app.services.tag_forecasting import forecast_eligibility
 from app.models.returns import TagDailyReturns, TagWeeklyReturns
 from app.models.stock import DailySnapshot, Stock
 from app.models.tag import Tag
@@ -224,7 +226,7 @@ async def list_tags(
 
 @router.get("/management/catalog")
 async def tag_catalog(session: AsyncSession = Depends(get_session)) -> dict:
-    """Only lightweight counts. Cross-sector themes appear under each relevant parent."""
+    """Cross-sector themes and eligibility for the most recent weekly cutoff."""
     items = await catalog(session)
     stocks = (await session.exec(select(Stock.id, Stock.sector).where(Stock.is_active.is_(True)))).all()
     labels = await stock_labels(session)
@@ -240,7 +242,9 @@ async def tag_catalog(session: AsyncSession = Depends(get_session)) -> dict:
             groups[label][parent] += 1
     for item in items:
         item["sectors"] = groups[item["label"]]
-    return {"items": items, "sectors": sectors, "fallback": FALLBACK_SECTOR, "unresolved": unresolved}
+    eligibility = await forecast_eligibility(session, get_settings(), items)
+    return {"items": items, "sectors": sectors, "fallback": FALLBACK_SECTOR,
+            "unresolved": unresolved, "eligibility": eligibility}
 
 
 @router.get("/{label:path}/returns", response_model=TagReturnsResponse)
