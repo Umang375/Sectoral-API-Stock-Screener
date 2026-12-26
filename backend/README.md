@@ -169,6 +169,27 @@ and win rates are averaged within each scan and then across dates with
 observations. Differences compare only matched dates. The dashboard API
 exposes the summary in the `breakouts` field of `/api/dashboard/activity`.
 
+### Signal-day TimesFM evidence
+
+An independent job at 20:25, 22:25 and 23:25 IST captures only that day's
+frozen Early and Strong matches within the 40-session trial. The first
+successful transaction wins. Late historical signals are never given a
+forecast retrospectively. A missed capture is absent from the table.
+An observed stock with no applicable forecast is marked uncovered.
+
+`breakout_alignment` holds one row per day and symbol with both group flags,
+dated tag assignments, tag representation now and five completed scans
+earlier, and available current-week forecasts. Only forecasts issued before
+the signal date with a target week containing that date are included.
+Direction reflects the signs of covered tags only. Opposing signs or a mix
+of zero and nonzero are mixed. All-zero estimates are flat. The tag forecast
+describes the entire exchange week, not the stock's future holding period.
+
+Use `breakout_alignment_review` for the same rows joined to the original
+1-, 5- and 20-session outcomes. Null returns are unavailable or pending.
+The preview is excluded. Neither the master nor either breakout rule reads
+from this table. No model runs are triggered by this job.
+
 ### Weekly tag forecasts
 
 Stock scores remain historical. TimesFM 2.5 200M estimates the cumulative

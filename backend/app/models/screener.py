@@ -46,3 +46,17 @@ class BreakoutSession(SQLModel, table=True):
     quotes: dict = Field(sa_column=Column(JSON, nullable=False))
     signals: list[dict] | None = Field(default=None, sa_column=Column(JSON))
     results: dict = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))
+
+
+class BreakoutAlignment(SQLModel, table=True):
+    """Signal-day tag evidence. Outcomes stay in the original trial."""
+
+    __tablename__ = "breakout_alignment"
+    day: date = Field(primary_key=True)
+    symbol: str = Field(primary_key=True, max_length=50)
+    captured_utc: str = Field(max_length=40)
+    early: bool
+    strong: bool
+    direction: str = Field(max_length=12)
+    model: str = Field(max_length=200)
+    tags: list[dict] = Field(sa_column=Column(JSON, nullable=False))

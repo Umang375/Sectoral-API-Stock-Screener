@@ -44,6 +44,7 @@ from app.services.tag_forecasting import context_dates, forecast_week, market_no
 from app.services.price_repair import repair_prices
 from app.services.screener_activity import record_run
 from app.services.breakouts import refresh as refresh_breakouts
+from app.services.breakout_alignment import capture_alignment
 from app.services.tag_policy import market_day, refresh_catalog
 from app.services.history_fetcher import backfill_stocks_in_background
 from app.services.market_calendar import is_trading_day, sync_market_holidays_from_upstox
@@ -404,6 +405,15 @@ def register_jobs() -> None:
         id="daily_screener_fetch",
         name="Daily Screener Fetch",
         replace_existing=True,
+    )
+
+    scheduler.add_job(
+        capture_alignment,
+        CronTrigger(hour="20,22,23", minute=25, day_of_week="mon-fri", timezone="Asia/Kolkata"),
+        id="breakout_alignment",
+        name="Record signal-day TimesFM tag evidence",
+        replace_existing=True,
+        max_instances=1,
     )
 
     scheduler.add_job(
