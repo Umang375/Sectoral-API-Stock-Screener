@@ -14,10 +14,9 @@ SECURITY NOTE:
 - For the MVP (you as the only writer), no auth is needed yet.
 """
 
-from io import StringIO
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, BackgroundTasks
 from pydantic import BaseModel
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -31,7 +30,7 @@ from app.services.chartlink_scraper import ChartlinkScraper, ScrapedStock
 from app.services.gemini_tagger import GeminiTagger
 from app.services.history_fetcher import backfill_stocks_in_background
 from app.services.screener_activity import record_run
-from app.services.tag_policy import market_day
+from app.market_clock import market_day
 from app.utils.rate_limiter import RateLimiter
 
 logger = logging.getLogger(__name__)
@@ -203,7 +202,6 @@ async def run_screener(
     if not screener:
         raise HTTPException(status_code=404, detail="Screener not found")
 
-    settings = get_settings()
     scraper = ChartlinkScraper()
 
     try:

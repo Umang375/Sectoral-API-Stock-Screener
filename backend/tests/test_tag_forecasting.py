@@ -38,7 +38,7 @@ class WeeklyForecastTests(unittest.IsolatedAsyncioTestCase):
     def test_no_gaps_or_bad_prices(self):
         dates = context_dates(date(2026, 12, 18), 4)
         for bad in (None, -100, math.inf, math.nan):
-            returns = dict(zip(dates, [2, bad, 0, -1]))
+            returns = dict(zip(dates, [2, bad, 0, -1], strict=True))
             self.assertEqual(log_context(dates, returns), [0, math.log1p(-0.01)])
 
     def test_query_deduplicates_screeners_and_aliases_and_respects_assignment_date(self):

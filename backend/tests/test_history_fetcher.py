@@ -4,6 +4,7 @@ from datetime import date
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from app.market_clock import market_day
 from app.services.history_fetcher import HistoryFetcher
 from app.models.stock import DailySnapshot
 from app.services.price_repair import parse_closes
@@ -101,7 +102,7 @@ class TestHistoryFetcher(unittest.IsolatedAsyncioTestCase):
 
     @patch.object(HistoryFetcher, "fetch_history")
     async def test_repairs_all_screeners_and_preserves_valid_candles(self, fetch):
-        day = date.today()
+        day = market_day()
         fetch.return_value = [dict(date=day, open=98, high=102, low=97, close=100,
                                    ltp=100, volume=25523, change_pct=1)]
         rows = [DailySnapshot(stock_id=1, screener_id=i, snapshot_date=day, ltp=99)
@@ -118,6 +119,7 @@ class TestHistoryFetcher(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([r.ltp for r in rows], [99, 99, 99, 99])
 
     @patch.object(HistoryFetcher, "fetch_history")
+    @patch("app.services.history_fetcher.market_day", lambda: date(2026, 3, 17))
     async def test_backfill_stock_deduplicates_intra_batch_dates(self, mock_fetch):
         """Verify that duplicate dates within the fetched batch are deduplicated."""
         mock_fetch.return_value = [

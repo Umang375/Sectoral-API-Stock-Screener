@@ -1,11 +1,12 @@
 """Exercise the tag catalog, local reuse and shared quota without live services."""
 
-from datetime import date, timedelta
+from datetime import timedelta
 import unittest
 from unittest.mock import AsyncMock, patch
 
 from sqlmodel import Session, create_engine, select
 
+from app.market_clock import market_day
 from app.models.stock import Stock
 from app.models.tag import StockTag, Tag, TagState
 from app.scripts.manage_tags import review
@@ -44,7 +45,7 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         self.stocks = [Stock(id=n, name=f"Company {n}", symbol=f"C{n}") for n in range(1, 4)]
         db.add_all(self.stocks + [Tag(id=1, label="pharmaceuticals"), Tag(id=2, label="medicines")])
         for stock_id, tag_id in [(1, 1), (2, 1), (1, 2), (3, 2)]:
-            db.add(StockTag(stock_id=stock_id, tag_id=tag_id, screener_id=1, tagged_on=date.today()))
+            db.add(StockTag(stock_id=stock_id, tag_id=tag_id, screener_id=1, tagged_on=market_day()))
         db.commit()
 
     async def test_merge_deduplicates_and_restores_original_memberships(self):
@@ -60,7 +61,7 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.session.db.exec(select(StockTag)).all()), 4)
 
     async def test_automatic_archive_and_return(self):
-        day = date.today()
+        day = market_day()
         for stock in self.stocks:
             stock.is_active = False
         await refresh_catalog(self.session, day)

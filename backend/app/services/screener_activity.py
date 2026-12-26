@@ -10,7 +10,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from app.models.screener import Screener, ScreenerRun
 from app.models.stock import Stock
 from app.services.market_calendar import is_trading_day
-from app.services.tag_policy import market_day
+from app.market_clock import market_day
 
 
 async def record_run(session: AsyncSession, screener_id: int, day: date, ids: list[int]) -> None:

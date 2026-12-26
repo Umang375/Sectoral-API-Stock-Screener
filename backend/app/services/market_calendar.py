@@ -5,7 +5,7 @@ from the Upstox Open API, local database persistence, and microsecond-level
 in-memory caching.
 """
 
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 import logging
 from typing import Any
 
@@ -211,7 +211,7 @@ async def sync_market_holidays_from_upstox(session: AsyncSession) -> dict[str, A
             if not date_str:
                 continue
 
-            h_date = datetime.strptime(date_str, "%Y-%m-%d").date()
+            h_date = date.fromisoformat(date_str)
             desc = item.get("description", "Market Holiday")
             closed_str = ",".join(closed_exchanges)
 

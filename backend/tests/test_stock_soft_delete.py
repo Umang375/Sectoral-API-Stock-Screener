@@ -6,6 +6,7 @@ from datetime import date, timedelta
 import unittest
 from unittest.mock import AsyncMock, MagicMock
 
+from app.market_clock import market_day
 from app.models.stock import DailySnapshot, Stock
 from app.services.scheduler import soft_delete_inactive_stocks
 
@@ -15,11 +16,11 @@ class TestStockSoftDelete(unittest.IsolatedAsyncioTestCase):
         """Verify default active state and last_activated_at timestamp on Stock creation."""
         stock = Stock(symbol="RELIANCE", name="Reliance Industries")
         self.assertTrue(stock.is_active)
-        self.assertEqual(stock.last_activated_at, date.today())
+        self.assertEqual(stock.last_activated_at, market_day())
 
     def test_stock_reactivation_logic(self):
         """Verify that a soft-deleted stock can be reactivated with a new baseline date."""
-        past_date = date.today() - timedelta(days=60)
+        past_date = market_day() - timedelta(days=60)
         stock = Stock(
             symbol="INFY",
             name="Infosys Ltd",
@@ -30,7 +31,7 @@ class TestStockSoftDelete(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stock.last_activated_at, past_date)
 
         # Simulate reactivation upon reappearing in screener
-        today = date.today()
+        today = market_day()
         stock.is_active = True
         stock.last_activated_at = today
 

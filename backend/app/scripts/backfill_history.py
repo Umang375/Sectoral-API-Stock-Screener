@@ -7,10 +7,8 @@ Usage:
 import argparse
 import asyncio
 import logging
-import sys
 
 from sqlmodel import func, select
-from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.database import async_session_factory
 from app.models.intelligence import MarketPrice

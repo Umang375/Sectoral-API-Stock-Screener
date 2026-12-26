@@ -51,7 +51,7 @@ def series(symbol, files):
     rows = [file.get(symbol) for file in files]
     if not all(rows):
         return None
-    for last, current in zip(rows, rows[1:]):
+    for last, current in zip(rows, rows[1:], strict=False):
         if current[2] <= -100 or abs(current[0] / (1 + current[2] / 100) / last[0] - 1) > .01:
             return None
     return rows

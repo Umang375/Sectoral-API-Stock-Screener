@@ -7,10 +7,8 @@ Usage:
 import argparse
 import asyncio
 import logging
-import sys
 
 from sqlmodel import select
-from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.config import get_settings
 from app.constants.sectors import PREDEFINED_SECTORS

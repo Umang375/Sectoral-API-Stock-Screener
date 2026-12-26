@@ -2,7 +2,7 @@ from datetime import date, timedelta
 import unittest
 from unittest.mock import AsyncMock, MagicMock
 
-from app.models.stock import DailySnapshot, Stock
+from app.models.stock import DailySnapshot
 from app.models.returns import WeeklyReturns
 from app.services.chartlink_scraper import ChartlinkScraper
 from app.services.returns_calculator import ReturnsCalculator

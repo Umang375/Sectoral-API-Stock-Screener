@@ -9,11 +9,11 @@ copied into ``MarketPrice`` but never treated as a selection event.
 
 import argparse
 import asyncio
-from datetime import date
 import logging
 
 from sqlmodel import select
 
+from app.market_clock import market_day
 from app.database import async_session_factory
 from app.models.stock import DailySnapshot
 from app.services.candidate_intelligence import CandidateIntelligenceService
@@ -78,8 +78,8 @@ async def run_backfill(*, dry_run: bool = False) -> None:
             return
 
         await session.commit()
-        outcomes = await service.update_outcomes(session, as_of_date=date.today())
-        scores = await service.score_active_signals(session, as_of_date=date.today())
+        outcomes = await service.update_outcomes(session, as_of_date=market_day())
+        scores = await service.score_active_signals(session, as_of_date=market_day())
         await session.commit()
         logger.info(
             "Backfill complete: %d price observations, %d genuine screener rows, %d outcomes, %d current scores",

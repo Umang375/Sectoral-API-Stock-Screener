@@ -17,7 +17,7 @@ WHY Depends(get_session)?
 """
 
 from collections import defaultdict
-from datetime import date, timedelta
+from datetime import timedelta
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -29,12 +29,14 @@ from app.constants.sectors import PREDEFINED_SECTORS
 from app.database import get_session
 from app.models.stock import DailySnapshot, Stock
 from app.models.tag import Tag
+from app.market_clock import market_day
 from app.services.tag_policy import memberships
 from app.schemas.stock import SnapshotResponse, StockListItem, StockResponse
 from app.schemas.tag import StockReturnsItem
 from app.models.returns import WeeklyReturns
 from app.services.history_fetcher import HistoryFetcher
-from app.services.market_calendar import get_anchor_trading_date, trading_holiday_dates
+from app.services.market_calendar import trading_holiday_dates
+from app.services.stock_metrics import stock_metrics
 
 router = APIRouter(prefix="/api/stocks", tags=["stocks"])
 logger = logging.getLogger(__name__)
@@ -106,50 +108,13 @@ async def list_stocks(
                     symbol=stock.symbol,
                     name=stock.name,
                     sector=stock.sector,
+                    is_active=stock.is_active,
                     tags=tags,
                 )
             )
             continue
 
-        latest_snap = snaps[0]
-        ref_date = latest_snap.snapshot_date
-        valid_52w_prices = [
-            s.high if s.high is not None else s.ltp for s in snaps
-            if (s.high is not None or s.ltp is not None)
-            and 0 <= (ref_date - s.snapshot_date).days <= 365
-        ]
-        max_price = max(valid_52w_prices) if valid_52w_prices else None
-
-        drawdown_52w = (
-            round(((latest_snap.ltp - max_price) / max_price) * 100, 1)
-            if (latest_snap.ltp is not None and max_price and max_price > 0)
-            else None
-        )
-
-        def get_anchor_ltp(target_days: int, min_days: int, max_days: int) -> float | None:
-            candidates = [
-                s for s in snaps
-                if s.ltp is not None
-                and min_days <= (ref_date - s.snapshot_date).days <= max_days
-            ]
-            if not candidates:
-                return None
-            target_d = get_anchor_trading_date(ref_date, target_days)
-            candidates.sort(key=lambda s: abs((s.snapshot_date - target_d).days))
-            return candidates[0].ltp
-
-        def calc_ret(past_val: float | None) -> float | None:
-            if latest_snap.ltp is not None and past_val is not None and past_val > 0:
-                return round(((latest_snap.ltp - past_val) / past_val) * 100, 2)
-            return None
-
-        ret_1w = calc_ret(get_anchor_ltp(7, 4, 12))
-        ret_1m = calc_ret(get_anchor_ltp(30, 20, 45))
-        ret_3m = calc_ret(get_anchor_ltp(90, 65, 115))
-        ret_6m = calc_ret(get_anchor_ltp(180, 140, 220))
-        ret_1y = calc_ret(get_anchor_ltp(365, 300, 420))
-        ret_2y = stock.return_2y if stock.return_2y is not None else calc_ret(get_anchor_ltp(730, 650, 800))
-
+        metrics = stock_metrics(snaps, market_date, stock.return_2y)
         items.append(
             StockListItem(
                 symbol=stock.symbol,
@@ -157,17 +122,17 @@ async def list_stocks(
                 sector=stock.sector,
                 is_active=stock.is_active,
                 tags=tags,
-                ltp=latest_snap.ltp,
-                change_pct=latest_snap.change_pct if ref_date == market_date else None,
-                drawdown_52w_high=drawdown_52w,
-                return_1d=latest_snap.change_pct if ref_date == market_date else None,
-                return_1w=ret_1w,
-                return_1m=ret_1m,
-                return_3m=ret_3m,
-                return_6m=ret_6m,
-                return_1y=ret_1y,
-                return_2y=ret_2y,
-                volume=latest_snap.volume,
+                ltp=metrics["ltp"],
+                change_pct=metrics["change_pct"],
+                drawdown_52w_high=metrics["drawdown_52w"],
+                return_1d=metrics["change_pct"],
+                return_1w=metrics["ret_1w"],
+                return_1m=metrics["ret_1m"],
+                return_3m=metrics["ret_3m"],
+                return_6m=metrics["ret_6m"],
+                return_1y=metrics["ret_1y"],
+                return_2y=metrics["ret_2y"],
+                volume=metrics["volume"],
             )
         )
 
@@ -305,7 +270,7 @@ async def get_stock_history(
     )
     sessions = func.count(snap.snapshot_date.distinct())
     coverage = select(sessions, sessions.filter(complete), sessions.filter(snap.high > snap.low)).where(
-        eligible, snap.snapshot_date >= date.today() - timedelta(days=365)
+        eligible, snap.snapshot_date >= market_day() - timedelta(days=365)
     )
     total, covered, ranged = (await session.exec(coverage)).one()
     if total < 100 or covered < total or ranged < 20:
@@ -314,7 +279,7 @@ async def get_stock_history(
             await fetcher.backfill_stock(
                 stock_id=stock_id,
                 symbol=stock_sym,
-                screener_id=1,
+                screener_id=None,
                 session=session,
                 range_str="2y",
             )

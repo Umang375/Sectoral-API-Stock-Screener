@@ -28,11 +28,12 @@ from datetime import date, timedelta
 from collections import defaultdict
 from statistics import mean, median
 
-from sqlmodel import func, select
+from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.models.returns import TagDailyReturns, TagWeeklyReturns, WeeklyReturns
-from app.models.stock import DailySnapshot, Stock
+from app.models.stock import DailySnapshot
+from app.market_clock import market_day
 from app.services.tag_policy import memberships
 from app.services.market_quotes import daily_quotes
 from app.services.market_calendar import get_expected_trading_days
@@ -64,7 +65,7 @@ class ReturnsCalculator:
         Returns:
             Summary dict with counts of stocks and tags processed.
         """
-        today = target_date or date.today()
+        today = target_date or market_day()
         week_start, week_end = self._get_last_trading_week(today)
         expected_days = get_expected_trading_days(week_start, week_end)
 
@@ -159,7 +160,7 @@ class ReturnsCalculator:
         target_date: date | None = None,
     ) -> int:
         """Calculate available completed weeks, oldest first, idempotently."""
-        reference = target_date or date.today()
+        reference = target_date or market_day()
         total = 0
         for offset in range(weeks, 0, -1):
             week_end = self._get_last_trading_week(reference)[1] - timedelta(days=7 * (offset - 1))

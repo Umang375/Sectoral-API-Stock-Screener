@@ -6,12 +6,12 @@ from datetime import date, datetime, time, timedelta
 import hashlib
 import json
 import math
-from zoneinfo import ZoneInfo
 
 from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from app.market_clock import IST as IST, market_now as market_now
 from app.config import Settings
 from app.models.intelligence import MarketPrice, TagForecast
 from app.models.stock import DailySnapshot
@@ -21,7 +21,6 @@ from app.services.market_calendar import covers_forecast_weeks, get_prior_tradin
 from app.services.market_quotes import NSE_SOURCE, daily_quotes, valid_price
 from app.services.tag_policy import PLACEHOLDERS, active_counts, memberships
 
-IST = ZoneInfo("Asia/Kolkata")
 PREOPEN = time(9)
 CLOSE = time(15, 30)
 MAX_TAGS = 2000
@@ -91,10 +90,6 @@ def closing_quote(day: date):
     ).union_all(select(p.id).where(
         p.price_date == day, p.source == NSE_SOURCE, *valid_price(p.close, p.change_pct),
     )).limit(1)
-
-
-def market_now() -> datetime:
-    return datetime.now(IST)
 
 
 def closing_day(now: datetime, retry: bool) -> date:

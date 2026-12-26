@@ -28,6 +28,9 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
 
+from app.market_clock import market_day
+
+
 class Stock(SQLModel, table=True):
     """Master stock record — one row per unique equity symbol."""
 
@@ -56,7 +59,7 @@ class Stock(SQLModel, table=True):
         description="Whether the stock currently appears in active screeners",
     )
     last_activated_at: date = Field(
-        default_factory=date.today,
+        default_factory=market_day,
         description="Date when the stock was first added or last reactivated after dormancy",
     )
     return_2y: float | None = Field(

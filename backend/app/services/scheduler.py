@@ -46,7 +46,8 @@ from app.services.ohlc_repair import repair_ohlc
 from app.services.screener_activity import record_run
 from app.services.breakouts import refresh as refresh_breakouts
 from app.services.breakout_alignment import capture_alignment
-from app.services.tag_policy import market_day, refresh_catalog
+from app.market_clock import market_day
+from app.services.tag_policy import refresh_catalog
 from app.services.history_fetcher import backfill_stocks_in_background
 from app.services.market_calendar import is_trading_day, sync_market_holidays_from_upstox
 from app.services.returns_calculator import ReturnsCalculator
@@ -210,14 +211,14 @@ async def daily_screener_fetch() -> None:
 
             # Materialize end-of-day sector performance from the snapshots
             # just written. This is additive and does not alter stock data.
-            await ReturnsCalculator().calculate_daily_tag_returns(session, date.today())
-            outcome_count = await intelligence.update_outcomes(session, as_of_date=date.today())
+            await ReturnsCalculator().calculate_daily_tag_returns(session, today)
+            outcome_count = await intelligence.update_outcomes(session, as_of_date=today)
             await session.commit()
             logger.info("Candidate intelligence refreshed %d observed outcomes", outcome_count)
 
             # Soft-delete stocks that have not appeared in any screener for >= 21 days
-            await soft_delete_inactive_stocks(session, threshold_days=21)
-            await refresh_catalog(session, market_day())
+            await soft_delete_inactive_stocks(session, threshold_days=21, reference_date=today)
+            await refresh_catalog(session, today)
             await session.commit()
 
     finally:
@@ -238,7 +239,7 @@ async def soft_delete_inactive_stocks(
     Returns:
         Number of stocks newly marked inactive.
     """
-    today = reference_date or date.today()
+    today = reference_date or market_day()
     cutoff_date = today - timedelta(days=threshold_days)
 
     # Subquery finding max snapshot_date per stock
@@ -348,7 +349,7 @@ async def backfill_derived_returns() -> None:
 
 async def refresh_candidate_intelligence() -> None:
     """Refresh follow-up prices, observed outcomes, and candidate scores."""
-    today = date.today()
+    today = market_day()
     intelligence = CandidateIntelligenceService()
     async with async_session_factory() as session:
         prices = await intelligence.refresh_pending_market_prices(session, as_of_date=today)
@@ -374,7 +375,7 @@ async def cleanup_old_snapshots() -> None:
     - Weekly returns are preserved independently in weekly_returns table.
     """
     settings = get_settings()
-    cutoff = date.today() - timedelta(days=settings.SNAPSHOT_RETENTION_DAYS)
+    cutoff = market_day() - timedelta(days=settings.SNAPSHOT_RETENTION_DAYS)
 
     async with async_session_factory() as session:
         stmt = select(DailySnapshot).where(DailySnapshot.snapshot_date < cutoff)

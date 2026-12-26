@@ -1,13 +1,13 @@
 """Canonical memberships, sector inference and reversible tag lifecycle."""
 
 from collections import defaultdict
-from datetime import date, datetime
-from zoneinfo import ZoneInfo
+from datetime import date
 
 from sqlalchemy import case
 from sqlalchemy.orm import aliased
 from sqlmodel import func, select
 
+from app.market_clock import market_day
 from app.constants.sectors import FALLBACK_SECTOR, SECTOR_LOWERCASE_MAP
 from app.models.stock import Stock
 from app.models.tag import StockTag, Tag, TagState
@@ -24,10 +24,6 @@ SECTOR_VARIANTS = {
     "pharmaceuticals": "Pharma",
 }
 PLACEHOLDERS = {"uncategorised", "uncategorized", FALLBACK_SECTOR.lower(), "unknown"}
-
-
-def market_day() -> date:
-    return datetime.now(ZoneInfo("Asia/Kolkata")).date()
 
 
 def normalize_tags(labels: list[str]) -> list[str]:

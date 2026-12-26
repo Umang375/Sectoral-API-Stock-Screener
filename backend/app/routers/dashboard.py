@@ -9,7 +9,7 @@ multiple endpoints and stitching data together?
 This is the BFF (Backend For Frontend) pattern applied to a single endpoint.
 """
 
-from datetime import date, datetime, timezone, timedelta
+from datetime import datetime, timezone, timedelta
 
 from fastapi import APIRouter, Depends
 from sqlmodel import func, select
@@ -20,6 +20,7 @@ from app.models.intelligence import MarketPrice
 from app.models.returns import TagDailyReturns, TagWeeklyReturns, WeeklyReturns
 from app.models.stock import DailySnapshot, Stock
 from app.models.tag import Tag
+from app.market_clock import market_day
 from app.services.tag_policy import active_ids, memberships
 from app.models.webhook import WebhookAlert
 from app.schemas.returns import (
@@ -249,7 +250,7 @@ async def get_dashboard(
     total_tags = tag_count_result.one()
 
     # ── Stock Lifecycle: Dumped & Added Stocks ───────────────────────────
-    today = date.today()
+    today = market_day()
     max_snap_subq = (
         select(
             DailySnapshot.stock_id,

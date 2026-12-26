@@ -9,24 +9,9 @@ import { getStock, getStockHistory, getStockReturns } from '@/lib/api';
 import { formatPercent } from '@/lib/heatmapUtils';
 import StockChartWrapper from '@/components/Charts/StockChartWrapper';
 
+import { formatRupee as formatCurrency, formatTableVolume as formatVolume } from '@/lib/stockChart.mjs';
+
 export const dynamicParams = true;
-
-function formatCurrency(val) {
-  if (val == null || isNaN(val)) return '—';
-  return '₹' + Number(val).toLocaleString('en-IN', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-}
-
-function formatVolume(val) {
-  if (val == null || isNaN(val)) return '—';
-  const num = Number(val);
-  if (num >= 10000000) return (num / 10000000).toFixed(2) + ' Cr';
-  if (num >= 100000) return (num / 100000).toFixed(2) + ' L';
-  if (num >= 1000) return (num / 1000).toFixed(1) + ' K';
-  return num.toLocaleString('en-IN');
-}
 
 export default async function StockDetailPage({ params }) {
   const resolvedParams = await params;

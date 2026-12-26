@@ -11,6 +11,7 @@ from app.config import get_settings
 from app.database import get_session
 from app.models.returns import TagDailyReturns
 from app.models.tag import Tag
+from app.market_clock import market_day
 from app.services.tag_policy import active_ids
 from app.services.tag_forecasting import trading_week
 from app.models.intelligence import CandidateScore, ScreenerSignal, StockForecast, TagForecast
@@ -94,7 +95,7 @@ async def get_screener_performance(
         session,
         screener_id=screener_id,
         horizon=horizon,
-        before_date=date.today() + timedelta(days=1),
+        before_date=market_day() + timedelta(days=1),
     )
     settings = service.settings
     smoothed = smoothed_probability(

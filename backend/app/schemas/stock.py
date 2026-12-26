@@ -13,7 +13,7 @@ The API response includes joined/aggregated data that doesn't live in one table.
 Pydantic schemas define that "view" shape without polluting the DB model.
 """
 
-from datetime import date, datetime
+from datetime import date
 
 from pydantic import BaseModel
 

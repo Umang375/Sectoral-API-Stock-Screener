@@ -6,7 +6,7 @@ are immediately available across the dashboard and stocks views.
 """
 
 from collections import defaultdict
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 import logging
 from typing import Any
 
@@ -14,6 +14,7 @@ import httpx
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from app.market_clock import market_day
 from app.database import async_session_factory
 from app.models.intelligence import MarketPrice
 from app.models.screener import Screener
@@ -105,7 +106,7 @@ class HistoryFetcher:
                     low_list = lows if len(lows) == len(timestamps) else [None] * len(timestamps)
                     vol_list = volumes if len(volumes) == len(timestamps) else [None] * len(timestamps)
 
-                    for ts, close, op, hi, lo, vol in zip(timestamps, closes, open_list, high_list, low_list, vol_list):
+                    for ts, close, op, hi, lo, vol in zip(timestamps, closes, open_list, high_list, low_list, vol_list, strict=False):
                         if close is None:
                             continue
 
@@ -198,7 +199,7 @@ class HistoryFetcher:
                 stock_updated = True
 
         # PRESERVE ONLY TILL 1 YR (365 days) in DailySnapshot
-        cutoff_1y = date.today() - timedelta(days=365)
+        cutoff_1y = market_day() - timedelta(days=365)
         filtered_points = [pt for pt in points if pt["date"] >= cutoff_1y]
 
         # Query existing snapshots to update flat legacy rows and avoid duplicates.

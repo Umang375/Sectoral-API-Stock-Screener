@@ -7,7 +7,6 @@ WHY a separate tags router?
 """
 
 from collections import defaultdict
-from datetime import date, timedelta
 from statistics import mean
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -31,7 +30,8 @@ from app.schemas.tag import (
     TagStockDetail,
     TagStockItem,
 )
-from app.services.market_calendar import get_anchor_trading_date, get_expected_trading_days
+from app.services.market_calendar import get_expected_trading_days
+from app.services.stock_metrics import stock_metrics as calculate_stock_metrics
 
 router = APIRouter(prefix="/api/tags", tags=["tags"])
 
@@ -85,50 +85,9 @@ async def _enrich_tags_with_metrics(
         for stock_id, snaps in snaps_by_stock.items():
             if not snaps:
                 continue
-            latest_snap = snaps[0]
-            ref_date = latest_snap.snapshot_date
-            valid_52w_prices = [
-                s.high if s.high is not None else s.ltp for s in snaps
-                if (s.high is not None or s.ltp is not None)
-                and 0 <= (ref_date - s.snapshot_date).days <= 365
-            ]
-            max_price = max(valid_52w_prices) if valid_52w_prices else None
-
-            drawdown_52w = (
-                round(((latest_snap.ltp - max_price) / max_price) * 100, 1)
-                if (latest_snap.ltp is not None and max_price and max_price > 0)
-                else None
+            stock_metrics[stock_id] = calculate_stock_metrics(
+                snaps, market_date, stock_ret_2y_map.get(stock_id)
             )
-
-            # Anchor lookups for multi-period returns
-            def get_anchor_ltp(target_days: int, min_days: int, max_days: int) -> float | None:
-                candidates = [
-                    s for s in snaps
-                    if s.ltp is not None and min_days <= (ref_date - s.snapshot_date).days <= max_days
-                ]
-                if not candidates:
-                    return None
-                target_d = get_anchor_trading_date(ref_date, target_days)
-                candidates.sort(key=lambda s: abs((s.snapshot_date - target_d).days))
-                return candidates[0].ltp
-
-            def calc_ret(past_val: float | None) -> float | None:
-                if latest_snap.ltp is not None and past_val is not None and past_val > 0:
-                    return round(((latest_snap.ltp - past_val) / past_val) * 100, 2)
-                return None
-
-            stock_metrics[stock_id] = {
-                "ltp": latest_snap.ltp,
-                "change_pct": latest_snap.change_pct if ref_date == market_date else None,
-                "volume": latest_snap.volume,
-                "drawdown_52w": drawdown_52w,
-                "ret_1w": calc_ret(get_anchor_ltp(7, 4, 12)),
-                "ret_1m": calc_ret(get_anchor_ltp(30, 20, 45)),
-                "ret_3m": calc_ret(get_anchor_ltp(90, 65, 115)),
-                "ret_6m": calc_ret(get_anchor_ltp(180, 140, 220)),
-                "ret_1y": calc_ret(get_anchor_ltp(365, 300, 420)),
-                "ret_2y": stock_ret_2y_map.get(stock_id) if stock_ret_2y_map.get(stock_id) is not None else calc_ret(get_anchor_ltp(730, 650, 800)),
-            }
 
     # 3. Construct enriched TagResponse items
     responses: list[TagResponse] = []
