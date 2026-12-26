@@ -25,7 +25,7 @@ function formatVolume(val) {
   const num = Number(val);
   if (num >= 10000000) return (num / 10000000).toFixed(2) + ' Cr';
   if (num >= 100000) return (num / 100000).toFixed(2) + ' L';
-  if (num >= 1000) return (num / 1000).toFixed(1) + ' K';
+  if (num >= 1000) return (num / 1000).toFixed(2) + 'K';
   return num.toLocaleString('en-IN');
 }
 
@@ -60,7 +60,7 @@ export default function TradingViewStockChart({
   const volumeSeriesRef = useRef(null);
 
   const [activeTimeframe, setActiveTimeframe] = useState('ALL');
-  const [chartType, setChartType] = useState('candles'); // 'candles' | 'line'
+  const [preferredType, setChartType] = useState('candles'); // 'candles' | 'line'
   const [hoverTime, setHoverTime] = useState(null);
 
   // Process snapshots into strictly ascending, deduplicated OHLCV points
@@ -85,23 +85,21 @@ export default function TradingViewStockChart({
     for (const s of sorted) {
       const dateStr = typeof s.date === 'string' ? s.date.slice(0, 10) : s.date;
       if (seenDates.has(dateStr)) continue;
+      const close = Number(s.close ?? s.ltp);
+      if (!Number.isFinite(close) || close <= 0) continue;
       seenDates.add(dateStr);
 
-      const rawClose = Number(s.close ?? s.ltp);
-      const rawOpen = Number(s.open ?? rawClose);
-      const rawHigh = Number(s.high ?? Math.max(rawOpen, rawClose));
-      const rawLow = Number(s.low ?? Math.min(rawOpen, rawClose));
-
-      const high = Math.max(rawHigh, rawOpen, rawClose);
-      const low = Math.min(rawLow, rawOpen, rawClose);
-      const open = rawOpen;
-      const close = rawClose;
+      const [open, high, low] = [s.open, s.high, s.low].map(
+        (value) => Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : null
+      );
+      const complete = s.close != null && open != null && high != null && low != null &&
+        high >= Math.max(open, close) && low <= Math.min(open, close);
       const vol = Number(s.volume ?? 0);
 
-      const isUp = close >= open;
+      const isUp = close >= (open ?? prevClose ?? close);
 
       // Calculate daily change percentage accurately
-      const refBase = prevClose ?? open;
+      const refBase = prevClose ?? open ?? close;
       const change = close - refBase;
       const changePct = s.change_pct ?? (refBase > 0 ? (change / refBase) * 100 : 0);
       prevClose = close;
@@ -117,13 +115,7 @@ export default function TradingViewStockChart({
         changePct,
       };
 
-      candles.push({
-        time: dateStr,
-        open,
-        high,
-        low,
-        close,
-      });
+      candles.push(complete ? { time: dateStr, open, high, low, close } : { time: dateStr });
 
       lines.push({
         time: dateStr,
@@ -149,6 +141,10 @@ export default function TradingViewStockChart({
     };
   }, [snapshots]);
 
+  const tradingDayCounts = { '1M': 21, '3M': 63, '6M': 126, '1Y': 252 };
+  const hasCandles = candleData.slice(-(tradingDayCounts[activeTimeframe] || candleData.length))
+    .some((bar) => bar.open != null);
+  const chartType = hasCandles ? preferredType : 'line';
   const hudData = dataMap.get(hoverTime) ?? latestBar;
 
   // Initialize and mount chart (Runs only when container mounts or symbol changes)
@@ -200,13 +196,6 @@ export default function TradingViewStockChart({
         rightOffset: 5,
         barSpacing: 6,
       },
-      localization: {
-        priceFormatter: (price) =>
-          '₹' + Number(price).toLocaleString('en-IN', {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2,
-          }),
-      },
     });
 
     chartRef.current = chart;
@@ -232,6 +221,7 @@ export default function TradingViewStockChart({
 
     // ── Pane 0: Candlestick Series ────────────────────────────
     const candleSeries = chart.addSeries(CandlestickSeries, {
+      priceFormat: { type: 'custom', minMove: 0.01, formatter: formatRupee },
       upColor: '#088469',
       downColor: '#ce4856',
       borderVisible: true,
@@ -244,6 +234,7 @@ export default function TradingViewStockChart({
 
     // ── Pane 0: Line Series (co-exists for instant, zero-flicker toggling) ─
     const lineSeries = chart.addSeries(LineSeries, {
+      priceFormat: { type: 'custom', minMove: 0.01, formatter: formatRupee },
       color: '#127464',
       lineWidth: 2,
       priceLineVisible: true,
@@ -252,7 +243,7 @@ export default function TradingViewStockChart({
 
     // ── Pane 1: Volume Histogram Series ───────────────────────
     const volumeSeries = chart.addSeries(HistogramSeries, {
-      priceFormat: { type: 'volume' },
+      priceFormat: { type: 'custom', minMove: 1, formatter: formatVolume },
       priceScaleId: 'right', // Visible scale so volume numbers appear on the right
     }, 1);
     volumeSeriesRef.current = volumeSeries;
@@ -314,14 +305,6 @@ export default function TradingViewStockChart({
       return;
     }
 
-    // Trading-day session counts: avoids weekend gaps & invalid date jumps
-    const tradingDayCounts = {
-      '1M': 21,
-      '3M': 63,
-      '6M': 126,
-      '1Y': 252,
-    };
-
     const count = tradingDayCounts[tf] || candleData.length;
     const to = candleData.length - 1;
     const from = Math.max(0, to - count + 1);
@@ -339,6 +322,8 @@ export default function TradingViewStockChart({
             <button
               type="button"
               className={`tv-type-btn ${chartType === 'candles' ? 'active' : ''}`}
+              disabled={!hasCandles}
+              title={hasCandles ? 'Candles' : 'Only closing prices available for this period'}
               onClick={() => setChartType('candles')}
             >
               Candles

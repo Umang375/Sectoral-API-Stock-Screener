@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 ARCHIVE = "https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_{:%d%m%Y}.csv"
 
 
-def parse_closes(content: bytes, day: date, symbols: dict[str, int]) -> list[dict]:
+def parse_closes(content: bytes, day: date, symbols: dict[str, int], *, require_ohlc: bool = False) -> list[dict]:
     """Only exact, unambiguous equity matches with a traded close and a prior close."""
     reader = csv.DictReader(io.StringIO(content.decode("utf-8-sig")), skipinitialspace=True)
     required = {"SYMBOL", "SERIES", "DATE1", "CLOSE_PRICE", "PREV_CLOSE", "TTL_TRD_QNTY"}
@@ -52,6 +52,16 @@ def parse_closes(content: bytes, day: date, symbols: dict[str, int]) -> list[dic
             continue
         found[symbol] = dict(stock_id=symbols[symbol], price_date=day, close=close,
                              change_pct=round(change, 6), volume=volume, source=NSE_SOURCE)
+        if require_ohlc:
+            try:
+                op, high, low = (float(row[k]) for k in ("OPEN_PRICE", "HIGH_PRICE", "LOW_PRICE"))
+            except (KeyError, TypeError, ValueError):
+                found[symbol] = None
+                continue
+            if not (0 < low <= min(op, close) <= max(op, close) <= high < math.inf):
+                found[symbol] = None
+                continue
+            found[symbol].update(open=op, high=high, low=low)
     return [quote for quote in found.values() if quote]
 
 

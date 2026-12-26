@@ -42,6 +42,7 @@ from app.services.candidate_intelligence import CandidateIntelligenceService
 from app.services.gemini_tagger import GeminiTagger
 from app.services.tag_forecasting import context_dates, forecast_week, market_now, next_week, publication_open
 from app.services.price_repair import repair_prices
+from app.services.ohlc_repair import repair_ohlc
 from app.services.screener_activity import record_run
 from app.services.breakouts import refresh as refresh_breakouts
 from app.services.breakout_alignment import capture_alignment
@@ -297,6 +298,9 @@ async def refresh_market_closes() -> None:
             # Other feeds can finish between the screener and this check.
             await ReturnsCalculator().calculate_daily_tag_returns(session, today)
         logger.info("NSE close coverage repairs: %s", report)
+        # Screener snapshots can lack OHLC even when MarketPrice already has a close.
+        candles = await repair_ohlc(session, start=today - timedelta(days=7), end=today, apply=True)
+        logger.info("NSE candle repairs: %s", candles)
 
 
 async def refresh_tag_forecasts() -> None:

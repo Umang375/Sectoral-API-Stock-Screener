@@ -5,6 +5,7 @@ ensuring multi-period returns (1w, 1m, 3m, 6m, 1y, 2y) and 52W high drawdown
 are immediately available across the dashboard and stocks views.
 """
 
+from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 import logging
 from typing import Any
@@ -19,6 +20,24 @@ from app.models.screener import Screener
 from app.models.stock import DailySnapshot, Stock
 
 logger = logging.getLogger(__name__)
+
+
+def apply_ohlc(snapshot: DailySnapshot, point: dict) -> bool:
+    """Repair a missing or placeholder candle without changing the screener LTP."""
+    op, high, low, close = (point.get(k) for k in ("open", "high", "low", "close"))
+    if None in (op, high, low, close) or not (
+        0 < low <= min(op, close) <= max(op, close) <= high < float("inf")
+    ):
+        return False
+    current = (snapshot.open, snapshot.high, snapshot.low, snapshot.close)
+    if None not in current and snapshot.high != snapshot.low:
+        return False
+    if current == (op, high, low, close):
+        return False
+    snapshot.open, snapshot.high, snapshot.low, snapshot.close = op, high, low, close
+    if not snapshot.volume and point.get("volume"):
+        snapshot.volume = point["volume"]
+    return True
 
 
 class HistoryFetcher:
@@ -90,9 +109,9 @@ class HistoryFetcher:
 
                         pt_date = datetime.fromtimestamp(ts, tz=timezone.utc).date()
                         close_rounded = round(float(close), 2)
-                        open_rounded = round(float(op), 2) if op is not None else close_rounded
-                        high_rounded = round(float(hi), 2) if hi is not None else max(open_rounded, close_rounded)
-                        low_rounded = round(float(lo), 2) if lo is not None else min(open_rounded, close_rounded)
+                        open_rounded = round(float(op), 2) if op is not None else None
+                        high_rounded = round(float(hi), 2) if hi is not None else None
+                        low_rounded = round(float(lo), 2) if lo is not None else None
 
                         change_pct: float | None = None
                         if prev_close and prev_close > 0:
@@ -187,7 +206,9 @@ class HistoryFetcher:
             DailySnapshot.stock_id == stock_id
         )
         existing_res = await session.exec(existing_stmt)
-        existing_map = {s.snapshot_date: s for s in existing_res.all()}
+        existing_map = defaultdict(list)
+        for snapshot in existing_res.all():
+            existing_map[snapshot.snapshot_date].append(snapshot)
         market_price_stmt = select(MarketPrice.price_date).where(
             MarketPrice.stock_id == stock_id
         )
@@ -215,28 +236,21 @@ class HistoryFetcher:
         for pt in filtered_points:
             d = pt["date"]
             if d in existing_map:
-                curr = existing_map[d]
-                if curr and (curr.open is None or (curr.high == curr.low and pt.get("high") != pt.get("low"))):
-                    curr.open = pt.get("open", curr.ltp)
-                    curr.high = pt.get("high", curr.ltp)
-                    curr.low = pt.get("low", curr.ltp)
-                    curr.close = pt.get("close", curr.ltp)
-                    if pt.get("volume") and not curr.volume:
-                        curr.volume = pt["volume"]
-                    session.add(curr)
-                    updated_count += 1
+                for curr in existing_map[d]:
+                    if apply_ohlc(curr, pt):
+                        updated_count += 1
                 continue
 
-            existing_map[d] = None
+            existing_map[d] = []
             if resolved_screener_id is not None:
                 new_snapshots.append(
                     DailySnapshot(
                         stock_id=stock_id,
                         screener_id=resolved_screener_id,
                         ltp=pt["ltp"],
-                        open=pt.get("open", pt["ltp"]),
-                        high=pt.get("high", pt["ltp"]),
-                        low=pt.get("low", pt["ltp"]),
+                        open=pt.get("open"),
+                        high=pt.get("high"),
+                        low=pt.get("low"),
                         close=pt.get("close", pt["ltp"]),
                         volume=pt["volume"],
                         change_pct=pt.get("change_pct"),

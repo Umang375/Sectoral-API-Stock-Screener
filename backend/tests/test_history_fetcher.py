@@ -5,6 +5,8 @@ import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from app.services.history_fetcher import HistoryFetcher
+from app.models.stock import DailySnapshot
+from app.services.price_repair import parse_closes
 
 
 class TestHistoryFetcher(unittest.IsolatedAsyncioTestCase):
@@ -39,6 +41,9 @@ class TestHistoryFetcher(unittest.IsolatedAsyncioTestCase):
         points = await self.fetcher.fetch_history("INFY", range_str="1mo")
         self.assertEqual(len(points), 2)
         self.assertEqual(points[0]["ltp"], 1400.0)
+        self.assertIsNone(points[0]["open"])
+        self.assertIsNone(points[0]["high"])
+        self.assertIsNone(points[0]["low"])
         self.assertIsNone(points[0]["change_pct"])
         self.assertEqual(points[1]["ltp"], 1428.0)
         self.assertEqual(points[1]["change_pct"], 2.0)  # ((1428 - 1400) / 1400) * 100
@@ -82,6 +87,33 @@ class TestHistoryFetcher(unittest.IsolatedAsyncioTestCase):
         resp_404 = MagicMock()
         resp_404.status_code = 404
         mock_get.return_value = resp_404
+        self.assertEqual(await self.fetcher.fetch_history("INFY"), [])
+
+    def test_archive_requires_real_prices_and_accepts_flat_trades(self):
+        header = b"SYMBOL,SERIES,DATE1,CLOSE_PRICE,PREV_CLOSE,TTL_TRD_QNTY,OPEN_PRICE,HIGH_PRICE,LOW_PRICE\n"
+        row = b"INFY,EQ,28-Aug-2026,100,99,25523,"
+        for prices in (b",,", b"98,99,97", b"101,102,101", b"nan,102,98"):
+            self.assertEqual(parse_closes(header + row + prices, date(2026, 8, 28),
+                                          {"INFY": 1}, require_ohlc=True), [])
+        quotes = parse_closes(header + row + b"100,100,100", date(2026, 8, 28),
+                              {"INFY": 1}, require_ohlc=True)
+        self.assertEqual(quotes[0]["high"], 100)
+
+    @patch.object(HistoryFetcher, "fetch_history")
+    async def test_repairs_all_screeners_and_preserves_valid_candles(self, fetch):
+        day = date.today()
+        fetch.return_value = [dict(date=day, open=98, high=102, low=97, close=100,
+                                   ltp=100, volume=25523, change_pct=1)]
+        rows = [DailySnapshot(stock_id=1, screener_id=i, snapshot_date=day, ltp=99)
+                for i in (1, 2, 3)]
+        rows[1].open = 98
+        rows[2].open, rows[2].high, rows[2].low, rows[2].close = 96, 104, 95, 101
+        session = AsyncMock()
+        session.exec.side_effect = [MagicMock(all=lambda: rows), MagicMock(all=lambda: [day])]
+        count = await self.fetcher.backfill_stock(1, "INFY", session, screener_id=1)
+        self.assertEqual(count, 2)
+        self.assertEqual([r.close for r in rows], [100, 100, 101])
+        self.assertEqual([r.ltp for r in rows], [99, 99, 99])
 
     @patch.object(HistoryFetcher, "fetch_history")
     async def test_backfill_stock_deduplicates_intra_batch_dates(self, mock_fetch):

@@ -264,10 +264,10 @@ async def get_stock(
         latest_snapshot=(
             SnapshotResponse(
                 ltp=latest.ltp,
-                open=latest.open if latest.open is not None else latest.ltp,
-                high=latest.high if latest.high is not None else latest.ltp,
-                low=latest.low if latest.low is not None else latest.ltp,
-                close=latest.close if latest.close is not None else latest.ltp,
+                open=latest.open,
+                high=latest.high,
+                low=latest.low,
+                close=latest.close,
                 volume=latest.volume,
                 change_pct=latest.change_pct,
                 date=latest.snapshot_date,
@@ -296,19 +296,18 @@ async def get_stock_history(
     stock_id = stock.id
     stock_sym = stock.symbol
 
-    # If stock has few snapshots (< 100) or few OHLC candles, backfill 2-year Yahoo Finance OHLC history
-    cnt_stmt = select(func.count(DailySnapshot.id)).where(DailySnapshot.stock_id == stock_id)
-    count_res = await session.exec(cnt_stmt)
-    snapshot_count = count_res.one()
-
-    ohlc_stmt = select(func.count(DailySnapshot.id)).where(
-        DailySnapshot.stock_id == stock_id,
-        DailySnapshot.open.is_not(None),
-        DailySnapshot.high != DailySnapshot.low,
+    # Count sessions, not screener hits. A long history may still lack recent candles.
+    snap = DailySnapshot
+    complete = (
+        snap.open.is_not(None) & snap.high.is_not(None) &
+        snap.low.is_not(None) & snap.close.is_not(None)
     )
-    ohlc_count = (await session.exec(ohlc_stmt)).one()
-
-    if snapshot_count < 100 or ohlc_count < 20:
+    sessions = func.count(snap.snapshot_date.distinct())
+    coverage = select(sessions, sessions.filter(complete), sessions.filter(snap.high > snap.low)).where(
+        snap.stock_id == stock_id, snap.snapshot_date >= date.today() - timedelta(days=365)
+    )
+    total, covered, ranged = (await session.exec(coverage)).one()
+    if total < 100 or covered < total or ranged < 20:
         try:
             fetcher = HistoryFetcher()
             await fetcher.backfill_stock(
@@ -325,7 +324,9 @@ async def get_stock_history(
     stmt = (
         select(DailySnapshot)
         .where(DailySnapshot.stock_id == stock_id)
-        .order_by(DailySnapshot.snapshot_date.desc(), DailySnapshot.created_at.desc(), DailySnapshot.id.desc())
+        .order_by(
+            snap.snapshot_date.desc(), complete.desc(), snap.created_at.desc(), snap.id.desc()
+        )
         .offset(skip)
         .limit(limit)
     )
@@ -335,10 +336,10 @@ async def get_stock_history(
     return [
         SnapshotResponse(
             ltp=s.ltp,
-            open=s.open if s.open is not None else s.ltp,
-            high=s.high if s.high is not None else s.ltp,
-            low=s.low if s.low is not None else s.ltp,
-            close=s.close if s.close is not None else s.ltp,
+            open=s.open,
+            high=s.high,
+            low=s.low,
+            close=s.close,
             volume=s.volume,
             change_pct=s.change_pct,
             date=s.snapshot_date,
