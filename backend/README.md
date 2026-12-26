@@ -144,6 +144,31 @@ Preview missing sectors with `python -m app.scripts.backfill_sectors --dry-run`.
 Omit `--dry-run` to classify active stocks within the same quota. Use `--all`
 only for an intentional reclassification.
 
+### Breakout forward comparison
+
+The dashboard's Breakouts tab uses screener 1 as the unchanged master.
+The trial starts 28 December 2026 and takes 40 exchange sessions. The
+preceding session is preview only. Missing runs are left as gaps. The
+20 earlier sessions supply price and volume history for the preview.
+
+At 20:10 and 22:10 IST on weekdays, the existing scheduler fetches missing
+NSE files and catches up unresolved dates. PostgreSQL table
+`breakout_sessions` stores each day's quotes, frozen matches and results.
+An absent signals value means no completed observation. An empty list means
+a completed scan with no matches. Run `python -m app.services.breakouts`
+from the backend directory to retry missing data without replacing results.
+
+Early requires a close above the previous 10 closes and volume above 1.5
+times the previous 20-session mean. Strong requires a 20-session high and
+volume above twice the same mean. A stock can qualify for both. All three
+groups require valid 20-session history. TimesFM is independent of this test.
+
+Gross returns use the next session's close as entry, then 1, 5 and 20
+sessions to exit. The final 21 sessions collect outcomes only. Returns
+and win rates are averaged within each scan and then across dates with
+observations. Differences compare only matched dates. The dashboard API
+exposes the summary in the `breakouts` field of `/api/dashboard/activity`.
+
 ### Weekly tag forecasts
 
 Stock scores remain historical. TimesFM 2.5 200M estimates the cumulative

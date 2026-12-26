@@ -30,6 +30,7 @@ from app.schemas.returns import (
     DashboardTag,
 )
 from app.services.screener_activity import get_activity
+from app.services.breakouts import report as breakout_report
 from app.services.market_calendar import get_expected_trading_days
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
@@ -73,7 +74,8 @@ async def activity_dashboard(session: AsyncSession = Depends(get_session)) -> di
     alerts_today, recent_alerts = await dashboard_alerts(session)
     activity = await get_activity(session)
     latest = (await session.exec(select(func.max(DailySnapshot.snapshot_date)))).one()
-    return dict(activity=activity, alerts_today=alerts_today, recent_alerts=recent_alerts,
+    return dict(activity=activity, breakouts=await breakout_report(session),
+                alerts_today=alerts_today, recent_alerts=recent_alerts,
                 last_updated=latest.strftime("%d %b %Y") if latest else None)
 
 

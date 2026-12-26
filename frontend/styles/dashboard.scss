@@ -150,3 +150,9 @@
   .registry { grid-template-columns: minmax(0, 1fr); }
   .registry .sector-list { max-height: 160px; }
 }
+.breakout-tracker {
+  .scan-controls strong, .scan-controls > b { color: #163745; font-size: 14px; }
+  progress { display: block; width: calc(100% - 32px); height: 6px; margin: 10px 16px 16px; accent-color: #187667; }
+  .scroll { margin-top: 6px; }
+  .scan-caption { padding-block: 10px 16px; }
+}

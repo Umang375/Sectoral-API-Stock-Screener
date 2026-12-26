@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { shortDate, StockLink } from '@/components/Market';
+import BreakoutTracker from './BreakoutTracker';
 
 const rules = {
   'Fresh Entry': 'First recorded match in the latest scan',
@@ -113,12 +114,13 @@ export default function Activity({ dashboard, children }) {
       <div className="section-head">
         <h2>Screener activity</h2>
         <div className="switch" role="group" aria-label="Activity view">
-          {['Matches', 'Scored hits', 'Alerts'].map(key => (
+          {['Matches', 'Breakouts', 'Scored hits', 'Alerts'].map(key => (
             <button key={key} aria-pressed={tab === key} onClick={() => setTab(key)}>{key}</button>
           ))}
         </div>
       </div>
       {tab === 'Matches' && <Matches activity={dashboard?.activity} />}
+      {tab === 'Breakouts' && <BreakoutTracker data={dashboard?.breakouts} />}
       {tab === 'Scored hits' && children}
       {tab === 'Alerts' && (alerts.length ? <div className="scroll"><table className="ledger">
         <thead><tr><th>Stock</th><th>Alert</th><th>Time · IST</th></tr></thead>

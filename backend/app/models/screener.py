@@ -36,3 +36,13 @@ class ScreenerRun(SQLModel, table=True):
     screener_id: int = Field(foreign_key="screeners.id", primary_key=True)
     scan_date: date = Field(primary_key=True)
     stock_ids: list[int] = Field(sa_column=Column(JSON, nullable=False))
+
+
+class BreakoutSession(SQLModel, table=True):
+    """Daily exchange data and frozen master matches for the forward comparison."""
+
+    __tablename__ = "breakout_sessions"
+    day: date = Field(primary_key=True)
+    quotes: dict = Field(sa_column=Column(JSON, nullable=False))
+    signals: list[dict] | None = Field(default=None, sa_column=Column(JSON))
+    results: dict = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))
