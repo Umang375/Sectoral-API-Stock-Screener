@@ -89,6 +89,11 @@ BASELINE_HOLIDAYS_SEED: dict[date, str] = {
 }
 
 
+def trading_holiday_dates():
+    """SQL subquery for filtering historical prices without relying on process cache."""
+    return select(MarketHoliday.holiday_date).where(MarketHoliday.holiday_type == "TRADING_HOLIDAY")
+
+
 def is_trading_day(d: date) -> bool:
     """Return True if the date is an active Monday-Friday market trading session.
 
@@ -159,7 +164,7 @@ async def load_market_calendar_cache(session: AsyncSession) -> int:
 
     await seed_baseline_holidays(session)
 
-    stmt = select(MarketHoliday.holiday_date).where(MarketHoliday.holiday_type == "TRADING_HOLIDAY")
+    stmt = trading_holiday_dates()
     res = await session.exec(stmt)
     dates = set(res.all())
 

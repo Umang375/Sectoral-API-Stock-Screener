@@ -34,7 +34,7 @@ from app.schemas.stock import SnapshotResponse, StockListItem, StockResponse
 from app.schemas.tag import StockReturnsItem
 from app.models.returns import WeeklyReturns
 from app.services.history_fetcher import HistoryFetcher
-from app.services.market_calendar import get_anchor_trading_date
+from app.services.market_calendar import get_anchor_trading_date, trading_holiday_dates
 
 router = APIRouter(prefix="/api/stocks", tags=["stocks"])
 logger = logging.getLogger(__name__)
@@ -298,13 +298,14 @@ async def get_stock_history(
 
     # Count sessions, not screener hits. A long history may still lack recent candles.
     snap = DailySnapshot
+    eligible = (snap.stock_id == stock_id) & snap.snapshot_date.not_in(trading_holiday_dates())
     complete = (
         snap.open.is_not(None) & snap.high.is_not(None) &
         snap.low.is_not(None) & snap.close.is_not(None)
     )
     sessions = func.count(snap.snapshot_date.distinct())
     coverage = select(sessions, sessions.filter(complete), sessions.filter(snap.high > snap.low)).where(
-        snap.stock_id == stock_id, snap.snapshot_date >= date.today() - timedelta(days=365)
+        eligible, snap.snapshot_date >= date.today() - timedelta(days=365)
     )
     total, covered, ranged = (await session.exec(coverage)).one()
     if total < 100 or covered < total or ranged < 20:
@@ -323,7 +324,7 @@ async def get_stock_history(
 
     stmt = (
         select(DailySnapshot)
-        .where(DailySnapshot.stock_id == stock_id)
+        .where(eligible)
         .order_by(
             snap.snapshot_date.desc(), complete.desc(), snap.created_at.desc(), snap.id.desc()
         )

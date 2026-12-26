@@ -10,6 +10,7 @@ from sqlmodel import select
 
 from app.models.stock import DailySnapshot, Stock
 from app.services.history_fetcher import apply_ohlc
+from app.services.market_calendar import trading_holiday_dates
 from app.services.price_repair import ARCHIVE, parse_closes
 
 logger = logging.getLogger(__name__)
@@ -18,8 +19,11 @@ logger = logging.getLogger(__name__)
 async def repair_ohlc(session, *, start: date | None = None, end: date, apply: bool):
     s = DailySnapshot
     gap = or_(s.open.is_(None), s.high.is_(None), s.low.is_(None),
-              s.close.is_(None), s.high == s.low)
-    query = select(s.snapshot_date).where(gap, s.snapshot_date <= end).distinct()
+              s.close.is_(None), s.high == s.low, s.low <= 0,
+              s.open < s.low, s.open > s.high, s.close < s.low, s.close > s.high)
+    query = select(s.snapshot_date).where(
+        gap, s.snapshot_date <= end, s.snapshot_date.not_in(trading_holiday_dates())
+    ).distinct()
     if start:
         query = query.where(s.snapshot_date >= start)
     dates = (await session.exec(query.order_by(s.snapshot_date.desc()))).all()

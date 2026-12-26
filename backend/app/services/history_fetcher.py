@@ -30,7 +30,9 @@ def apply_ohlc(snapshot: DailySnapshot, point: dict) -> bool:
     ):
         return False
     current = (snapshot.open, snapshot.high, snapshot.low, snapshot.close)
-    if None not in current and snapshot.high != snapshot.low:
+    if (None not in current and 0 < snapshot.low < snapshot.high
+            and snapshot.low <= snapshot.open <= snapshot.high
+            and snapshot.low <= snapshot.close <= snapshot.high):
         return False
     if current == (op, high, low, close):
         return False

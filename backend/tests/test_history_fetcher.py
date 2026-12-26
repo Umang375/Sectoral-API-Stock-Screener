@@ -105,15 +105,17 @@ class TestHistoryFetcher(unittest.IsolatedAsyncioTestCase):
         fetch.return_value = [dict(date=day, open=98, high=102, low=97, close=100,
                                    ltp=100, volume=25523, change_pct=1)]
         rows = [DailySnapshot(stock_id=1, screener_id=i, snapshot_date=day, ltp=99)
-                for i in (1, 2, 3)]
+                for i in (1, 2, 3, 4)]
         rows[1].open = 98
         rows[2].open, rows[2].high, rows[2].low, rows[2].close = 96, 104, 95, 101
+        rows[3].open, rows[3].high, rows[3].low, rows[3].close = 95, 102, 97, 100
         session = AsyncMock()
         session.exec.side_effect = [MagicMock(all=lambda: rows), MagicMock(all=lambda: [day])]
         count = await self.fetcher.backfill_stock(1, "INFY", session, screener_id=1)
-        self.assertEqual(count, 2)
-        self.assertEqual([r.close for r in rows], [100, 100, 101])
-        self.assertEqual([r.ltp for r in rows], [99, 99, 99])
+        self.assertEqual(count, 3)
+        self.assertEqual([r.close for r in rows], [100, 100, 101, 100])
+        self.assertEqual(rows[3].open, 98)
+        self.assertEqual([r.ltp for r in rows], [99, 99, 99, 99])
 
     @patch.object(HistoryFetcher, "fetch_history")
     async def test_backfill_stock_deduplicates_intra_batch_dates(self, mock_fetch):
