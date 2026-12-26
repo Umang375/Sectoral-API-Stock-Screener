@@ -42,6 +42,7 @@ from app.services.candidate_intelligence import CandidateIntelligenceService
 from app.services.gemini_tagger import GeminiTagger
 from app.services.tag_forecasting import context_dates, forecast_week, market_now, next_week, publication_open
 from app.services.price_repair import repair_prices
+from app.services.screener_activity import record_run
 from app.services.tag_policy import market_day, refresh_catalog
 from app.services.history_fetcher import backfill_stocks_in_background
 from app.services.market_calendar import is_trading_day, sync_market_holidays_from_upstox
@@ -65,7 +66,7 @@ async def daily_screener_fetch() -> None:
     3. Save a daily_snapshot for each stock.
     4. Reuse known classifications and batch unresolved stocks.
     """
-    today = date.today()
+    today = market_day()
     if not is_trading_day(today):
         logger.info("Today (%s) is an NSE market holiday or weekend. Skipping daily screener fetch.", today)
         return
@@ -96,7 +97,6 @@ async def daily_screener_fetch() -> None:
                     logger.exception("Failed to run screener: %s", screener_row.name)
                     continue
 
-                today = date.today()
                 stocks_info = []
                 new_stocks_info: list[tuple[int, str]] = []
 
@@ -176,6 +176,7 @@ async def daily_screener_fetch() -> None:
                     # Add to batch for tagging
                     stocks_info.append((stock, scraped.ltp, scraped.change_pct))
 
+                await record_run(session, screener_row.id, today, [stock.id for stock, _, _ in stocks_info])
                 if stocks_info:
                     try:
                         await tagger.generate_tags_batch(

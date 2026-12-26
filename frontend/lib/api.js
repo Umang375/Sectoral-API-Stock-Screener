@@ -44,7 +44,7 @@ async function apiFetch(path, options = {}) {
 /* ── Public API functions ────────────────────────────────── */
 
 export async function getDashboard() {
-  return apiFetch('/api/dashboard', { revalidate: 60 });
+  return apiFetch('/api/dashboard/activity', { revalidate: 60 });
 }
 
 export async function getCandidates(horizon = 5, limit = 10) {

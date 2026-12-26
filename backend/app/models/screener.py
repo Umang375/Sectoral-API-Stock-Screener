@@ -11,9 +11,9 @@ WHY a separate Screener table?
   you can add/modify screeners without redeploying code.
 """
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
-from sqlmodel import Field, SQLModel
+from sqlmodel import JSON, Column, Field, SQLModel
 
 
 class Screener(SQLModel, table=True):
@@ -26,3 +26,13 @@ class Screener(SQLModel, table=True):
     scan_clause: str = Field(description="Chartlink scan formula")
     is_active: bool = Field(default=True, description="Whether to run daily")
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class ScreenerRun(SQLModel, table=True):
+    """One completed result per screen and session, including empty results."""
+
+    __tablename__ = "screener_runs"
+
+    screener_id: int = Field(foreign_key="screeners.id", primary_key=True)
+    scan_date: date = Field(primary_key=True)
+    stock_ids: list[int] = Field(sa_column=Column(JSON, nullable=False))

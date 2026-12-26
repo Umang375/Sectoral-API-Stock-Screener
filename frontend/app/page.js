@@ -35,8 +35,10 @@ export default async function DashboardPage() {
       <div className="overview">
         <Leaders tags={active} />
         <Forecasts data={forecasts} tags={active} />
-        <section className="panel">
-          <div className="section-head"><h2>Screener hits</h2><small>5-session history</small></div>
+      </div>
+      <Activity dashboard={data}>
+        <>
+          <p className="week">5-session history</p>
           {candidates?.length ? <div className="scroll"><table className="ledger">
             <thead><tr><th>Stock</th><th>Screener</th><th>Signals</th><th title="Smoothed historical probability of a positive return">Positive rate</th></tr></thead>
             <tbody>{candidates.map(c => (
@@ -47,9 +49,8 @@ export default async function DashboardPage() {
               </tr>
             ))}</tbody>
           </table></div> : <p className="empty-state">{candidates ? 'No scored hits yet' : 'Screener results unavailable'}</p>}
-        </section>
-        <Activity dashboard={data} />
-      </div>
+        </>
+      </Activity>
       {stocks ? <StockHeatmapTable stocks={stocks} title="Stock performance" subtitle="" defaultLimit={10} /> : <p className="empty-state">Stock prices unavailable</p>}
     </>
   );

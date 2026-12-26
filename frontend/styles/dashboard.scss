@@ -63,6 +63,50 @@
 }
 
 .short-history { display: block; color: #93550d; font-size: 11px; }
+.scan-activity {
+  margin-bottom: 18px;
+  .scroll { max-height: 356px; }
+  .ledger :is(th, td):nth-child(2) { text-align: left; }
+  .ledger th button { padding: 0; font-weight: inherit; }
+  .ledger th:first-child, .ledger td:first-child { position: sticky; left: 0; z-index: 1; }
+  .ledger td:first-child { background: white; }
+  .ledger th:first-child { z-index: 2; }
+}
+.scan-controls, .scan-caption, .scan-footer {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px; padding: 0 16px; font-size: 12px; color: $text-muted;
+}
+.scan-controls input { width: 150px; border: 1px solid var(--rule); border-radius: 5px; padding: 7px 10px; }
+.scan-filters {
+  display: flex; flex-wrap: wrap; gap: 4px;
+  button { color: $text-secondary; padding: 6px 9px; border-radius: 4px; border: 1px solid var(--rule); }
+  button:hover { background: var(--wash); }
+  button[aria-pressed=true] { background: #163745; border-color: #163745; color: white; }
+  b { margin-left: 4px; }
+}
+.scan-caption { padding-block: 10px; }
+.scan-footer {
+  border-top: 1px solid var(--rule); padding-block: 8px; justify-content: flex-end;
+  span { margin-right: auto; }
+  button { padding: 4px 7px; color: #135a65; font-weight: 600; }
+}
+.scan-state {
+  color: $text-secondary; font-size: 12px; font-weight: 550;
+  &[data-state="Fresh Entry"] { color: $green; }
+  &[data-state="Re-entry"] { color: #275bb0; }
+  &[data-state="Dropped Today"] { color: #9c430c; }
+  &[data-state="Persistent"] { color: #136463; }
+  &::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 7px; border-radius: 50%; background: currentColor; vertical-align: 2px; }
+}
+.scan-trail {
+  display: inline-flex; gap: 4px;
+  i { width: 8px; height: 11px; border: 1px solid #c9d5d9; border-radius: 2px; }
+  i[data-hit="1"] { background: #187667; border-color: #187667; }
+}
+@media (max-width: 600px) {
+  .scan-controls input { width: 100%; }
+  .scan-filters button { padding: 5px 6px; }
+}
 .review-link { color: #135a65; font-weight: 600; font-size: 14px; }
 .eligibility-link { display: inline-block; margin: 0 18px 8px; font-size: 13px; color: #135a65; font-weight: 600; }
 .eligibility {

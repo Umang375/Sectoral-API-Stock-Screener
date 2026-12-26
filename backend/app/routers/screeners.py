@@ -14,7 +14,6 @@ SECURITY NOTE:
 - For the MVP (you as the only writer), no auth is needed yet.
 """
 
-from datetime import date
 from io import StringIO
 import logging
 
@@ -31,6 +30,8 @@ from app.redis_client import get_redis
 from app.services.chartlink_scraper import ChartlinkScraper, ScrapedStock
 from app.services.gemini_tagger import GeminiTagger
 from app.services.history_fetcher import backfill_stocks_in_background
+from app.services.screener_activity import record_run
+from app.services.tag_policy import market_day
 from app.utils.rate_limiter import RateLimiter
 
 logger = logging.getLogger(__name__)
@@ -214,8 +215,8 @@ async def run_screener(
     finally:
         await scraper.close()
 
-    today = date.today()
-    tagged_count = 0
+    today = market_day()
+    matched_ids = []
     new_stocks_info: list[tuple[int, str]] = []
 
     for stock_data in scraped:
@@ -233,6 +234,7 @@ async def run_screener(
             await session.flush()
             new_stocks_info.append((stock.id, stock.symbol))
 
+        matched_ids.append(stock.id)
         # Upsert snapshot.
         snap_stmt = select(DailySnapshot).where(
             DailySnapshot.stock_id == stock.id,
@@ -263,6 +265,7 @@ async def run_screener(
 
         # Tagging is deferred to the background task
 
+    await record_run(session, screener.id, today, matched_ids)
     await session.commit()
 
     # Queue the background tagging task
@@ -316,8 +319,8 @@ async def upload_csv(
 
     # Removed tagger init from here
 
-    today = date.today()
-    tagged_count = 0
+    today = market_day()
+    matched_ids = []
     new_stocks_info: list[tuple[int, str]] = []
 
     for stock_data in scraped:
@@ -335,6 +338,7 @@ async def upload_csv(
             await session.flush()
             new_stocks_info.append((stock.id, stock.symbol))
 
+        matched_ids.append(stock.id)
         # Save snapshot.
         session.add(
             DailySnapshot(
@@ -350,6 +354,8 @@ async def upload_csv(
 
         # Tagging is deferred to the background task
 
+    if matched_ids:
+        await record_run(session, screener.id, today, matched_ids)
     await session.commit()
 
     # Queue the background tagging task

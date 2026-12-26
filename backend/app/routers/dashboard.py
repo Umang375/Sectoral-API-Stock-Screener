@@ -29,9 +29,52 @@ from app.schemas.returns import (
     DashboardStock,
     DashboardTag,
 )
+from app.services.screener_activity import get_activity
 from app.services.market_calendar import get_expected_trading_days
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
+
+
+async def dashboard_alerts(session: AsyncSession):
+    # ── Recent alerts ────────────────────────────────────────────────────
+    ist = timezone(timedelta(hours=5, minutes=30))
+    midnight = datetime.now(ist).replace(hour=0, minute=0, second=0, microsecond=0)
+    # SQLModel handles the storage conversion and requires an aware instant.
+    start = midnight.astimezone(timezone.utc)
+    alerts_today = (await session.exec(select(func.count(WebhookAlert.id)).where(
+        WebhookAlert.triggered_at >= start,
+        WebhookAlert.triggered_at < start + timedelta(days=1),
+    ))).one()
+    alerts_stmt = (
+        select(Stock.symbol, WebhookAlert.alert_type, WebhookAlert.triggered_at)
+        .join(Stock, Stock.id == WebhookAlert.stock_id)
+        .order_by(WebhookAlert.triggered_at.desc())
+        .limit(5)
+    )
+    alerts_result = await session.exec(alerts_stmt)
+    alerts_rows = list(alerts_result.all())
+
+    recent_alerts = [
+        DashboardAlert(
+            stock=row[0],
+            alert_type=row[1],
+            time=(row[2] if row[2].tzinfo else row[2].replace(tzinfo=timezone.utc))
+                .astimezone(ist).strftime("%d %b %H:%M"),
+        )
+        for row in alerts_rows
+    ]
+
+    return alerts_today, recent_alerts
+
+
+@router.get("/activity")
+async def activity_dashboard(session: AsyncSession = Depends(get_session)) -> dict:
+    """Lightweight homepage data. The legacy summary stays available to other clients."""
+    alerts_today, recent_alerts = await dashboard_alerts(session)
+    activity = await get_activity(session)
+    latest = (await session.exec(select(func.max(DailySnapshot.snapshot_date)))).one()
+    return dict(activity=activity, alerts_today=alerts_today, recent_alerts=recent_alerts,
+                last_updated=latest.strftime("%d %b %Y") if latest else None)
 
 
 @router.get("", response_model=DashboardResponse)
@@ -194,33 +237,7 @@ async def get_dashboard(
             for row in daily_tags_result.all()
         ]
 
-    # ── Recent alerts ────────────────────────────────────────────────────
-    ist = timezone(timedelta(hours=5, minutes=30))
-    midnight = datetime.now(ist).replace(hour=0, minute=0, second=0, microsecond=0)
-    # Webhook timestamps are stored in UTC in a timestamp-without-time-zone column.
-    start = midnight.astimezone(timezone.utc).replace(tzinfo=None)
-    alerts_today = (await session.exec(select(func.count(WebhookAlert.id)).where(
-        WebhookAlert.triggered_at >= start,
-        WebhookAlert.triggered_at < start + timedelta(days=1),
-    ))).one()
-    alerts_stmt = (
-        select(Stock.symbol, WebhookAlert.alert_type, WebhookAlert.triggered_at)
-        .join(Stock, Stock.id == WebhookAlert.stock_id)
-        .order_by(WebhookAlert.triggered_at.desc())
-        .limit(5)
-    )
-    alerts_result = await session.exec(alerts_stmt)
-    alerts_rows = list(alerts_result.all())
-
-    recent_alerts = [
-        DashboardAlert(
-            stock=row[0],
-            alert_type=row[1],
-            time=(row[2] if row[2].tzinfo else row[2].replace(tzinfo=timezone.utc))
-                .astimezone(ist).strftime("%d %b %H:%M"),
-        )
-        for row in alerts_rows
-    ]
+    alerts_today, recent_alerts = await dashboard_alerts(session)
 
     # ── Counts ───────────────────────────────────────────────────────────
     stock_count_result = await session.exec(select(func.count(Stock.id)).where(Stock.is_active.is_(True)))

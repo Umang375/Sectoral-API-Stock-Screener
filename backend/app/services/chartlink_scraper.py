@@ -151,10 +151,15 @@ class ChartlinkScraper:
         response.raise_for_status()
 
         payload = response.json()
-        raw_rows = payload.get("data", [])
+        raw_rows = payload.get("data")
+        if not isinstance(raw_rows, list) or payload.get("error") or payload.get("errors"):
+            raise RuntimeError("Invalid screener result")
         logger.info("Screener returned %d stocks", len(raw_rows))
 
-        return [self._parse_row(row) for row in raw_rows]
+        parsed = [self._parse_row(row) for row in raw_rows]
+        if any(not row.symbol or row.symbol == "NONE" for row in parsed):
+            raise RuntimeError("Missing screener symbol")
+        return parsed
 
     def _parse_row(self, row: dict) -> ScrapedStock:
         """Convert a raw Chartlink JSON row into our internal format.

@@ -8,7 +8,7 @@ WHY import all models here?
   guarantees all tables are registered.
 """
 
-from app.models.screener import Screener  # noqa: F401
+from app.models.screener import Screener, ScreenerRun  # noqa: F401
 from app.models.stock import DailySnapshot, Stock  # noqa: F401
 from app.models.intelligence import (  # noqa: F401
     CandidateScore,
