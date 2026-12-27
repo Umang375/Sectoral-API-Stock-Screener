@@ -9,7 +9,7 @@ import {
   createTextWatermark,
 } from 'lightweight-charts';
 
-import { buildStockChartData, formatRupee, formatVolume } from '@/lib/stockChart.mjs';
+import { buildStockChartData, formatDailyChange, formatRupee, formatVolume } from '@/lib/stockChart.mjs';
 
 /**
  * Normalizes Lightweight Charts Time objects or strings to 'YYYY-MM-DD'.
@@ -283,11 +283,10 @@ export default function TradingViewStockChart({
               <span className="tv-hud-label">C</span>
               <span className="tv-hud-val font-semibold">{formatRupee(hudData.close)}</span>
             </span>
-            <span className={`tv-hud-item ${hudData.changePct >= 0 ? 'text-green' : 'text-red'}`}>
+            <span className={`tv-hud-item ${hudData.changePct == null ? '' : hudData.changePct >= 0 ? 'text-green' : 'text-red'}`}>
               <span className="tv-hud-label">CHG</span>
               <span className="tv-hud-val">
-                {hudData.changePct > 0 ? '+' : ''}
-                {hudData.changePct.toFixed(2)}%
+                {formatDailyChange(hudData.changePct)}
               </span>
             </span>
             <span className="tv-hud-item tv-hud-vol">

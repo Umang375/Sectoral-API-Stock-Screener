@@ -22,20 +22,14 @@ WHY httpx.AsyncClient with a session?
 WHY a 2-second delay?
 - Polite scraping.  Hitting their server faster risks IP bans.
   The delay is configurable via CHARTLINK_DELAY_SECONDS in settings.
-
-FALLBACK: CSV Upload
-- If POST simulation breaks (CAPTCHA, HTML changes), the `parse_csv()`
-  method provides the same output shape from a manually exported CSV.
 """
 
 import asyncio
 import logging
 import re
 from dataclasses import dataclass
-from io import StringIO
 
 import httpx
-import pandas as pd
 
 from app.config import get_settings
 
@@ -189,64 +183,6 @@ class ChartlinkScraper:
             raw=row,
         )
 
-    @staticmethod
-    def parse_csv(csv_content: str) -> list[ScrapedStock]:
-        """Parse a Chartlink CSV export into ScrapedStock objects.
-
-        This is the FALLBACK path — used when POST simulation breaks.
-        Users download CSV from Chartlink manually and upload it via the API.
-
-        Expected CSV columns (case-insensitive):
-            Sr, Symbol (or Stock Name), Name, LTP (or Close), Volume, Change%
-        """
-        df = pd.read_csv(StringIO(csv_content))
-
-        # Normalise column names: lowercase, strip whitespace.
-        df.columns = [col.strip().lower().replace(" ", "_") for col in df.columns]
-
-        # Map various column naming conventions Chartlink uses.
-        symbol_col = _find_column(df, ["symbol", "nsecode", "stock_name"])
-        name_col = _find_column(df, ["name", "company_name", "stock"])
-        ltp_col = _find_column(df, ["ltp", "close", "last_price"])
-        volume_col = _find_column(df, ["volume", "vol"])
-        change_col = _find_column(df, ["change%", "per_chg", "change_pct", "%_change"])
-
-        results: list[ScrapedStock] = []
-        for _, row in df.iterrows():
-            results.append(
-                ScrapedStock(
-                    symbol=str(row[symbol_col]).upper().strip() if symbol_col else "",
-                    name=str(row[name_col]).strip() if name_col else "",
-                    ltp=float(row[ltp_col]) if ltp_col and pd.notna(row[ltp_col]) else 0.0,
-                    volume=(
-                        int(row[volume_col])
-                        if volume_col and pd.notna(row.get(volume_col))
-                        else None
-                    ),
-                    change_pct=(
-                        float(row[change_col])
-                        if change_col and pd.notna(row.get(change_col))
-                        else None
-                    ),
-                    raw=row.to_dict(),
-                )
-            )
-
-        logger.info("Parsed %d stocks from CSV", len(results))
-        return results
-
     async def close(self) -> None:
         """Close the underlying HTTP client."""
         await self._client.aclose()
-
-
-def _find_column(df: pd.DataFrame, candidates: list[str]) -> str | None:
-    """Find the first matching column name from a list of candidates.
-
-    Returns None if no candidate matches.  This makes CSV parsing robust
-    against different Chartlink export formats.
-    """
-    for candidate in candidates:
-        if candidate in df.columns:
-            return candidate
-    return None

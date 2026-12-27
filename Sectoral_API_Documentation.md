@@ -44,7 +44,7 @@ Indian equity market investors use screeners on Chartlink to identify stocks mat
 
 Build a Python backend system that:
 
-1. **Ingests** daily stock screener data from Chartlink (automated POST simulation + webhook alerts + CSV fallback)
+1. **Ingests** daily stock screener data from Chartlink (automated POST simulation + webhook alerts)
 2. **Tags** each stock with up to 3 AI-generated sector/industry labels using the Gemini 3.8 Flash free-tier API
 3. **Caches** tags in Redis to avoid redundant API calls
 4. **Calculates** weekly LTP returns for individual stocks and tag-based cohorts
@@ -70,8 +70,7 @@ Chartlink Screener
 |  Webhook Alerts   |---->|   Returns)    |     +---------------+
 |  (9:15AM-3:15PM)  |     +------+--------+              ^
 |                   |            |                        |
-|  CSV Upload       |--->        |                        |
-|  (Fallback)       |            v                  +-----+------+
+|                   |            v                  +-----+------+
 +-------------------+     +--------------+          |  Gemini    |
                           |   FastAPI    |          |  3.5 Flash |
                           |   REST API   |          |  (Tagging) |
@@ -306,27 +305,6 @@ class ChartlinkScraper:
   ]
 }
 ```
-
-### 4.3 Layer 3: CSV Upload (Fallback)
-
-**When to use:** If POST simulation breaks (Chartlink adds CAPTCHA, changes HTML structure, etc.)
-
-**How it works:**
-
-1. User manually exports CSV from Chartlink's screener page ("Download CSV" button)
-2. Uploads via `POST /api/screener/upload` endpoint
-3. Backend parses CSV columns: Symbol, Name, LTP, Volume, Change%
-4. Data enters the same pipeline as Layer 1 (save snapshot, tag, compute returns)
-
-**Accepted CSV format:**
-
-```csv
-Sr,Symbol,Name,LTP,Volume,Change%
-1,RELIANCE,Reliance Industries,2850.50,12500000,1.25
-2,TCS,Tata Consultancy Services,3420.00,5600000,0.85
-```
-
----
 
 ## 5. Database Design
 
@@ -851,7 +829,6 @@ async def calculate_tag_weekly_returns(db, week_start, week_end):
 | Method | Endpoint | Description | Request Body |
 |--------|----------|-------------|-------------|
 | POST | `/api/screener/run` | Manually trigger a screener run | `{ "screener_id": 1 }` |
-| POST | `/api/screener/upload` | Upload CSV fallback | `multipart/form-data` with CSV file |
 
 ### 9.4 Webhook APIs
 
@@ -1039,13 +1016,13 @@ sectoral_api/
 |   |   |   +-- __init__.py
 |   |   |   +-- stocks.py               # Stock CRUD, history, returns
 |   |   |   +-- tags.py                 # Tag listing, tag returns
-|   |   |   +-- screener.py             # Screener run, CSV upload
+|   |   |   +-- screener.py             # Screener run
 |   |   |   +-- returns.py              # Weekly returns, dashboard
 |   |   |   +-- webhooks.py             # Chartlink webhook receiver
 |   |   |
 |   |   +-- services/                    # Business logic layer
 |   |   |   +-- __init__.py
-|   |   |   +-- chartlink_scraper.py    # POST simulation, CSRF extraction, CSV parser
+|   |   |   +-- chartlink_scraper.py    # POST simulation, CSRF extraction
 |   |   |   +-- gemini_tagger.py        # Gemini API calls, tag caching, Redis integration
 |   |   |   +-- returns_calculator.py   # Weekly stock + tag return computation
 |   |   |   +-- webhook_handler.py      # Alert processing, notification dispatch
@@ -1241,8 +1218,7 @@ redis[hiredis]>=5.2.0
 apscheduler>=3.11.0
 google-genai>=1.14.0
 pydantic-settings>=2.7.0
-python-multipart>=0.0.18
-pandas>=2.2.0
+numpy>=1.26.0
 pytest>=8.3.0
 pytest-asyncio>=0.25.0
 ```

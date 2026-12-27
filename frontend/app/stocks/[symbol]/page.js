@@ -9,7 +9,7 @@ import { getStock, getStockHistory, getStockReturns } from '@/lib/api';
 import { formatPercent } from '@/lib/heatmapUtils';
 import StockChartWrapper from '@/components/Charts/StockChartWrapper';
 
-import { formatRupee as formatCurrency, formatTableVolume as formatVolume } from '@/lib/stockChart.mjs';
+import { formatDailyChange, formatRupee as formatCurrency, formatTableVolume as formatVolume } from '@/lib/stockChart.mjs';
 
 export const dynamicParams = true;
 
@@ -291,12 +291,10 @@ export default async function StockDetailPage({ params }) {
                       <td className="font-semibold">{formatCurrency(h.close ?? h.ltp)}</td>
                       <td
                         className={`text-right ${
-                          h.change_pct != null && h.change_pct >= 0 ? 'text-green' : 'text-red'
+                          h.change_pct == null ? '' : h.change_pct >= 0 ? 'text-green' : 'text-red'
                         }`}
                       >
-                        {h.change_pct != null
-                          ? `${h.change_pct > 0 ? '+' : ''}${h.change_pct.toFixed(2)}%`
-                          : '—'}
+                        {formatDailyChange(h.change_pct)}
                       </td>
                       <td className="text-right">{formatVolume(h.volume)}</td>
                     </tr>

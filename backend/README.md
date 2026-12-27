@@ -395,7 +395,7 @@ backend/app/
 ├── schemas/            # Pydantic response schemas
 ├── routers/            # HTTP endpoints (thin)
 ├── services/           # Business logic (thick)
-│   ├── chartlink_scraper.py   # POST simulation + CSV fallback
+│   ├── chartlink_scraper.py   # Chartlink POST simulation
 │   ├── gemini_tagger.py       # Cache-aside tagging
 │   ├── candidate_intelligence.py # Signals, outcomes, confidence scores
 │   ├── forecasting.py         # Optional TimesFM provider adapter

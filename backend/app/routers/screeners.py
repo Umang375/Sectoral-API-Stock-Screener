@@ -2,12 +2,11 @@
 
 This router serves TWO purposes:
 1. CRUD for screener configurations (add/list/update screener formulas).
-2. Manual trigger endpoints (run a screener now, upload CSV).
+2. Manual screener runs.
 
 WHY manual triggers?
 - The scheduler auto-runs at 6:30 PM daily, but sometimes you need
   to test a new screener formula immediately without waiting for the cron.
-- The CSV upload is the fallback when POST simulation breaks.
 
 SECURITY NOTE:
 - These are admin-only operations — in production, add auth middleware.
@@ -16,7 +15,7 @@ SECURITY NOTE:
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from pydantic import BaseModel
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -231,6 +230,10 @@ async def run_screener(
             session.add(stock)
             await session.flush()
             new_stocks_info.append((stock.id, stock.symbol))
+        elif not stock.is_active:
+            stock.is_active = True
+            stock.last_activated_at = today
+            session.add(stock)
 
         matched_ids.append(stock.id)
         # Upsert snapshot.
@@ -287,96 +290,6 @@ async def run_screener(
         stocks_fetched=len(scraped),
         stocks_tagged=0,  # Tags will be generated asynchronously
         message=f"Screener '{screener.name}' completed. Background tagging started.",
-    )
-
-
-@router.post("/{screener_id}/upload", response_model=RunResult)
-async def upload_csv(
-    screener_id: int,
-    background_tasks: BackgroundTasks,
-    file: UploadFile = File(..., description="Chartlink CSV export"),
-    session: AsyncSession = Depends(get_session),
-) -> RunResult:
-    """Upload a Chartlink CSV export — fallback when POST simulation breaks.
-
-    Same pipeline as /run, but reads from uploaded CSV instead of scraping.
-    """
-    stmt = select(Screener).where(Screener.id == screener_id)
-    result = await session.exec(stmt)
-    screener = result.first()
-
-    if not screener:
-        raise HTTPException(status_code=404, detail="Screener not found")
-
-    # Read CSV content.
-    content = await file.read()
-    csv_text = content.decode("utf-8")
-
-    # Parse CSV using the scraper's static method.
-    scraped = ChartlinkScraper.parse_csv(csv_text)
-
-    # Removed tagger init from here
-
-    today = market_day()
-    matched_ids = []
-    new_stocks_info: list[tuple[int, str]] = []
-
-    for stock_data in scraped:
-        if not stock_data.symbol:
-            continue
-
-        # Upsert stock.
-        stock_stmt = select(Stock).where(Stock.symbol == stock_data.symbol)
-        stock_result = await session.exec(stock_stmt)
-        stock = stock_result.first()
-
-        if not stock:
-            stock = Stock(symbol=stock_data.symbol, name=stock_data.name)
-            session.add(stock)
-            await session.flush()
-            new_stocks_info.append((stock.id, stock.symbol))
-
-        matched_ids.append(stock.id)
-        # Save snapshot.
-        session.add(
-            DailySnapshot(
-                stock_id=stock.id,
-                screener_id=screener.id,
-                ltp=stock_data.ltp,
-                volume=stock_data.volume,
-                change_pct=stock_data.change_pct,
-                snapshot_date=today,
-                raw_data=stock_data.raw,
-            )
-        )
-
-        # Tagging is deferred to the background task
-
-    if matched_ids:
-        await record_run(session, screener.id, today, matched_ids)
-    await session.commit()
-
-    # Queue the background tagging task
-    background_tasks.add_task(
-        _tag_stocks_in_background,
-        scraped_stocks=scraped,
-        screener_name=screener.name,
-        screener_id=screener.id
-    )
-
-    # Queue background history backfill for new stocks (2-year daily prices)
-    if new_stocks_info:
-        background_tasks.add_task(
-            backfill_stocks_in_background,
-            stocks_to_backfill=new_stocks_info,
-            screener_id=screener.id,
-        )
-
-    return RunResult(
-        screener=screener.name,
-        stocks_fetched=len(scraped),
-        stocks_tagged=0,
-        message=f"CSV upload for '{screener.name}' processed. Background tagging started.",
     )
 
 

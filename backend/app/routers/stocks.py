@@ -35,7 +35,7 @@ from app.schemas.stock import SnapshotResponse, StockListItem, StockResponse
 from app.schemas.tag import StockReturnsItem
 from app.models.returns import WeeklyReturns
 from app.services.history_fetcher import HistoryFetcher
-from app.services.market_calendar import trading_holiday_dates
+from app.services.market_calendar import get_prior_trading_day, trading_holiday_dates
 from app.services.stock_metrics import stock_metrics
 
 router = APIRouter(prefix="/api/stocks", tags=["stocks"])
@@ -243,6 +243,18 @@ async def get_stock(
     )
 
 
+def _daily_change(current: DailySnapshot, previous: DailySnapshot | None) -> float | None:
+    """Match the displayed close to the preceding exchange session, never a gap."""
+    if (current.close is not None and previous is not None
+            and previous.close is not None and previous.close > 0
+            and previous.snapshot_date == get_prior_trading_day(current.snapshot_date, inclusive=False)):
+        return (current.close - previous.close) / previous.close * 100
+    # A screener's percentage may describe a different intraday last trade.
+    if current.close is None or current.close == current.ltp:
+        return current.change_pct
+    return None
+
+
 @router.get("/{symbol}/history", response_model=list[SnapshotResponse])
 async def get_stock_history(
     symbol: str,
@@ -287,17 +299,23 @@ async def get_stock_history(
             logger.warning("Auto backfill for %s failed: %s", stock_sym, e)
             await session.rollback()
 
+    # Multiple screeners can observe the same session. Rank before paginating.
+    ranked = select(
+        snap.id,
+        func.row_number().over(
+            partition_by=snap.snapshot_date,
+            order_by=(complete.desc(), snap.created_at.desc(), snap.id.desc()),
+        ).label("session_rank"),
+    ).where(eligible).subquery()
     stmt = (
-        select(DailySnapshot)
-        .where(eligible)
-        .order_by(
-            snap.snapshot_date.desc(), complete.desc(), snap.created_at.desc(), snap.id.desc()
-        )
+        select(snap)
+        .join(ranked, ranked.c.id == snap.id)
+        .where(ranked.c.session_rank == 1)
+        .order_by(snap.snapshot_date.desc())
         .offset(skip)
-        .limit(limit)
+        .limit(limit + 1)  # Previous close for the final visible session.
     )
-    result = await session.exec(stmt)
-    snapshots = list(result.all())
+    snapshots = (await session.exec(stmt)).all()
 
     return [
         SnapshotResponse(
@@ -307,10 +325,10 @@ async def get_stock_history(
             low=s.low,
             close=s.close,
             volume=s.volume,
-            change_pct=s.change_pct,
+            change_pct=_daily_change(s, snapshots[i + 1] if i + 1 < len(snapshots) else None),
             date=s.snapshot_date,
         )
-        for s in snapshots
+        for i, s in enumerate(snapshots[:limit])
     ]
 
 

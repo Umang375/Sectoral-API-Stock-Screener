@@ -23,6 +23,11 @@ function compactVolume(val, digits, suffix) {
   return num.toLocaleString('en-IN');
 }
 
+export function formatDailyChange(pct) {
+  if (!Number.isFinite(pct)) return '—';
+  return (pct > 0 ? '+' : '') + pct.toFixed(2) + '%';
+}
+
 // Keep all three series aligned, including sessions without a complete candle.
 export function buildStockChartData(snapshots) {
   if (!Array.isArray(snapshots) || snapshots.length === 0) {
@@ -58,13 +63,8 @@ export function buildStockChartData(snapshots) {
 
     const isUp = close >= (open ?? prevClose ?? close);
 
-    // Screener percentages can refer to an intraday LTP, not the final close.
-    const refBase = prevClose ?? open ?? close;
-    const change = close - refBase;
-    const closeChange = (change / refBase) * 100;
-    const changePct = prevClose != null && s.close != null
-      ? closeChange
-      : (s.change_pct ?? closeChange);
+    // Only the API knows whether the prior observation was the prior trading session.
+    const changePct = s.change_pct ?? null;
     prevClose = close;
 
     const barItem = {
@@ -74,7 +74,6 @@ export function buildStockChartData(snapshots) {
       low,
       close,
       volume: vol,
-      change,
       changePct,
     };
 
