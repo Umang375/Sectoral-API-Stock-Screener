@@ -30,6 +30,8 @@ def apply_ohlc(snapshot: DailySnapshot, point: dict) -> bool:
         0 < low <= min(op, close) <= max(op, close) <= high < float("inf")
     ):
         return False
+    if (snapshot.raw_data or {}).get("archive_ohlc"):
+        return False
     current = (snapshot.open, snapshot.high, snapshot.low, snapshot.close)
     if (None not in current and 0 < snapshot.low < snapshot.high
             and snapshot.low <= snapshot.open <= snapshot.high

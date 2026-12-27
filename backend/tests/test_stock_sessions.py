@@ -3,7 +3,12 @@ from datetime import date
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, patch
 
-from fastapi import BackgroundTasks
+from fastapi import BackgroundTasks, HTTPException
+from app.models.intelligence import MarketPrice
+from app.models.returns import WeeklyReturns
+from app.services.market_quotes import daily_quotes
+from app.services.returns_calculator import ReturnsCalculator
+from app.services.scheduler import soft_delete_inactive_stocks
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.compiler import compiles
 from sqlmodel import Session, create_engine
@@ -25,7 +30,7 @@ class StockSessionTests(IsolatedAsyncioTestCase):
     def setUp(self):
         engine = create_engine("sqlite://")
         self.addCleanup(engine.dispose)
-        for model in (Stock, Screener, DailySnapshot, ScreenerRun, MarketHoliday):
+        for model in (Stock, Screener, DailySnapshot, ScreenerRun, MarketHoliday, MarketPrice, WeeklyReturns):
             model.__table__.create(engine)
         self.db = Session(engine, expire_on_commit=False)
         self.addCleanup(self.db.close)
@@ -38,6 +43,7 @@ class StockSessionTests(IsolatedAsyncioTestCase):
         self.session.execute.side_effect = self.db.execute
         self.session.commit.side_effect = self.db.commit
         self.session.add = self.db.add
+        self.session.flush.side_effect = self.db.flush
 
     async def test_manual_scan_reactivates_only_once(self):
         with patch("app.routers.screeners.ChartlinkScraper") as scraper, \
@@ -77,3 +83,37 @@ class StockSessionTests(IsolatedAsyncioTestCase):
         self.assertEqual(_daily_change(current, previous), 1)
         current.ltp = 109
         self.assertIsNone(_daily_change(current, previous))
+
+    @patch("app.services.market_calendar._HOLIDAY_CACHE", {date(2026, 12, 25)})
+    async def test_calendar_endpoints_and_duplicate_screeners(self):
+        for day, close in [(18, 100), (23, 105), (24, 110), (25, 999)]:
+            self.db.add(DailySnapshot(stock_id=1, screener_id=1, snapshot_date=date(2026, 12, day),
+                                      ltp=112, close=close, change_pct=12))
+        self.db.add(DailySnapshot(stock_id=1, screener_id=2, snapshot_date=date(2026, 12, 24),
+                                  ltp=190, change_pct=90))
+        self.db.commit()
+        moves = self.db.exec(daily_quotes([date(2026, 12, 24), date(2026, 12, 25)])).all()
+        self.assertEqual(len(moves), 1)
+        self.assertAlmostEqual(moves[0].change_pct, 100 * 5 / 105)
+        await ReturnsCalculator()._calculate_stock_returns(self.session, date(2026, 12, 21), date(2026, 12, 25))
+        row = self.db.query(WeeklyReturns).one()
+        self.assertEqual((row.open_ltp, row.close_ltp, row.return_pct), (100, 110, 10))
+
+    async def test_backfilled_quote_does_not_reset_inactivity(self):
+        self.stock.is_active = True
+        for day, payload in [(1, None), (23, {"source": "yahoo_finance_backfill"})]:
+            self.db.add(DailySnapshot(stock_id=1, screener_id=1, snapshot_date=date(2026, 12, day),
+                                      ltp=110, raw_data=payload))
+        self.db.commit()
+        self.assertEqual(await soft_delete_inactive_stocks(
+            self.session, reference_date=date(2026, 12, 24)), 1)
+        self.assertFalse(self.stock.is_active)
+
+    @patch("app.services.market_calendar._HOLIDAY_CACHE", {date(2026, 12, 25)})
+    async def test_manual_scan_does_not_record_holiday(self):
+        with patch("app.routers.screeners.market_day", return_value=date(2026, 12, 25)), \
+                patch("app.routers.screeners.ChartlinkScraper") as scraper:
+            with self.assertRaises(HTTPException) as error:
+                await run_screener(1, BackgroundTasks(), self.session)
+            self.assertEqual(error.exception.status_code, 409)
+            scraper.assert_not_called()

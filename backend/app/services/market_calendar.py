@@ -10,6 +10,7 @@ import logging
 from typing import Any
 
 import httpx
+from sqlalchemy import extract
 from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -94,6 +95,11 @@ def trading_holiday_dates():
     return select(MarketHoliday.holiday_date).where(MarketHoliday.holiday_type == "TRADING_HOLIDAY")
 
 
+def trading_session(column):
+    """Filter weekend and holiday observations before ranking or pagination."""
+    return (extract("dow", column).between(1, 5)) & column.not_in(trading_holiday_dates())
+
+
 def is_trading_day(d: date) -> bool:
     """Return True if the date is an active Monday-Friday market trading session.
 
@@ -158,11 +164,12 @@ async def seed_baseline_holidays(session: AsyncSession) -> int:
     return added
 
 
-async def load_market_calendar_cache(session: AsyncSession) -> int:
+async def load_market_calendar_cache(session: AsyncSession, *, seed=True) -> int:
     """Load all trading holidays from database into in-memory set for O(1) checks."""
     global _HOLIDAY_CACHE
 
-    await seed_baseline_holidays(session)
+    if seed:
+        await seed_baseline_holidays(session)
 
     stmt = trading_holiday_dates()
     res = await session.exec(stmt)

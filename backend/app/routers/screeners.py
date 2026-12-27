@@ -30,6 +30,7 @@ from app.services.gemini_tagger import GeminiTagger
 from app.services.history_fetcher import backfill_stocks_in_background
 from app.services.screener_activity import record_run
 from app.market_clock import market_day
+from app.services.market_calendar import is_trading_day
 from app.utils.rate_limiter import RateLimiter
 
 logger = logging.getLogger(__name__)
@@ -201,6 +202,9 @@ async def run_screener(
     if not screener:
         raise HTTPException(status_code=404, detail="Screener not found")
 
+    today = market_day()
+    if not is_trading_day(today):
+        raise HTTPException(status_code=409, detail="Manual scans require an open trading date")
     scraper = ChartlinkScraper()
 
     try:
@@ -212,7 +216,6 @@ async def run_screener(
     finally:
         await scraper.close()
 
-    today = market_day()
     matched_ids = []
     new_stocks_info: list[tuple[int, str]] = []
 

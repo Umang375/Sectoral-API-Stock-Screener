@@ -59,6 +59,7 @@ class WeeklyForecastTests(unittest.IsolatedAsyncioTestCase):
             db.exec_driver_sql("INSERT INTO daily_snapshots VALUES (1,1,'2026-10-09',1,50),"
                                "(2,1,'2026-10-09',2,3),(3,2,'2026-10-09',1,-1),(4,3,'2026-10-09',1,90)")
             db.exec_driver_sql("ALTER TABLE daily_snapshots ADD COLUMN ltp FLOAT DEFAULT 100")
+            db.exec_driver_sql("ALTER TABLE daily_snapshots ADD COLUMN close FLOAT")
         with Session(engine) as session:
             day = date(2026, 10, 9)
             self.assertEqual(session.exec(tag_series_query([day], 2)).all(), [(1, day, 1.0)])

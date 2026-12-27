@@ -82,7 +82,7 @@ class WorkerAPITests(unittest.TestCase):
             db.exec_driver_sql("CREATE TABLE stocks(id INTEGER PRIMARY KEY, is_active BOOLEAN, symbol TEXT)")
             db.exec_driver_sql("CREATE TABLE stock_tags(tag_id INTEGER, stock_id INTEGER, tagged_on DATE)")
             db.exec_driver_sql("CREATE TABLE daily_snapshots(id INTEGER PRIMARY KEY, stock_id INTEGER, "
-                               "snapshot_date DATE, created_at INTEGER, change_pct FLOAT, ltp FLOAT, raw_data JSON)")
+                               "snapshot_date DATE, created_at INTEGER, change_pct FLOAT, ltp FLOAT, raw_data JSON, close FLOAT)")
             for model in (TagState, TagForecast, TagDailyReturns, MarketPrice):
                 model.__table__.create(db)
             db.exec_driver_sql("INSERT INTO tags VALUES (1,'example'),(2,'second')")

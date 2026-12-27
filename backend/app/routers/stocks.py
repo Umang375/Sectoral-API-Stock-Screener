@@ -35,8 +35,9 @@ from app.schemas.stock import SnapshotResponse, StockListItem, StockResponse
 from app.schemas.tag import StockReturnsItem
 from app.models.returns import WeeklyReturns
 from app.services.history_fetcher import HistoryFetcher
-from app.services.market_calendar import get_prior_trading_day, trading_holiday_dates
+from app.services.market_calendar import get_prior_trading_day, trading_session
 from app.services.stock_metrics import stock_metrics
+from app.services.market_quotes import daily_quotes
 
 router = APIRouter(prefix="/api/stocks", tags=["stocks"])
 logger = logging.getLogger(__name__)
@@ -87,7 +88,7 @@ async def list_stocks(
 
     # Fetch all snapshots for these stocks in one query
     snap_stmt = (
-        select(DailySnapshot)
+        select(DailySnapshot).where(trading_session(DailySnapshot.snapshot_date))
         .where(DailySnapshot.stock_id.in_(stock_ids))
         .order_by(DailySnapshot.snapshot_date.desc(), DailySnapshot.created_at.desc(), DailySnapshot.id.desc())
     )
@@ -96,7 +97,7 @@ async def list_stocks(
     for s in snap_res.all():
         snaps_by_stock[s.stock_id].append(s)
 
-    market_date = (await session.exec(select(func.max(DailySnapshot.snapshot_date)))).one()
+    market_date = (await session.exec(select(func.max(DailySnapshot.snapshot_date)).where(trading_session(DailySnapshot.snapshot_date)))).one()
     items: list[StockListItem] = []
     for stock in stocks:
         snaps = snaps_by_stock.get(stock.id, [])
@@ -175,7 +176,7 @@ async def get_stock(
 
     # Latest snapshot.
     snap_stmt = (
-        select(DailySnapshot)
+        select(DailySnapshot).where(trading_session(DailySnapshot.snapshot_date))
         .where(DailySnapshot.stock_id == stock.id)
         .order_by(DailySnapshot.snapshot_date.desc(), DailySnapshot.created_at.desc(), DailySnapshot.id.desc())
         .limit(1)
@@ -196,7 +197,8 @@ async def get_stock(
     # 52-week high & drawdown over 365 calendar days
     high_52w = None
     drawdown_52w = None
-    if latest and latest.ltp:
+    latest_price = (latest.close or latest.ltp) if latest else None
+    if latest and latest_price:
         ref_date = latest.snapshot_date
         cutoff_date = ref_date - timedelta(days=365)
         high_stmt = (
@@ -207,6 +209,7 @@ async def get_stock(
             )
             .where(
                 DailySnapshot.stock_id == stock.id,
+                trading_session(DailySnapshot.snapshot_date),
                 DailySnapshot.snapshot_date >= cutoff_date,
                 DailySnapshot.snapshot_date <= ref_date,
             )
@@ -214,7 +217,7 @@ async def get_stock(
         high_res = await session.exec(high_stmt)
         high_52w = high_res.one_or_none()
         if high_52w and high_52w > 0:
-            drawdown_52w = round(((latest.ltp - high_52w) / high_52w) * 100, 1)
+            drawdown_52w = round(((latest_price - high_52w) / high_52w) * 100, 1)
 
     return StockResponse(
         id=stock.id,
@@ -228,7 +231,7 @@ async def get_stock(
         drawdown_52w_high=drawdown_52w,
         latest_snapshot=(
             SnapshotResponse(
-                ltp=latest.ltp,
+                ltp=latest_price,
                 open=latest.open,
                 high=latest.high,
                 low=latest.low,
@@ -275,7 +278,7 @@ async def get_stock_history(
 
     # Count sessions, not screener hits. A long history may still lack recent candles.
     snap = DailySnapshot
-    eligible = (snap.stock_id == stock_id) & snap.snapshot_date.not_in(trading_holiday_dates())
+    eligible = (snap.stock_id == stock_id) & trading_session(snap.snapshot_date)
     complete = (
         snap.open.is_not(None) & snap.high.is_not(None) &
         snap.low.is_not(None) & snap.close.is_not(None)
@@ -317,6 +320,16 @@ async def get_stock_history(
     )
     snapshots = (await session.exec(stmt)).all()
 
+    # Sparse screener history may still have a preceding close in the market archive.
+    gaps = [row.snapshot_date for i, row in enumerate(snapshots[:limit])
+            if i + 1 == len(snapshots) or snapshots[i + 1].close is None or
+            snapshots[i + 1].snapshot_date != get_prior_trading_day(row.snapshot_date, inclusive=False)]
+    archived = {}
+    if gaps:
+        quotes = daily_quotes(gaps).subquery().c
+        changes = select(quotes.snapshot_date, quotes.change_pct).where(quotes.stock_id == stock_id)
+        archived = dict((await session.exec(changes)).all())
+
     return [
         SnapshotResponse(
             ltp=s.ltp,
@@ -325,7 +338,8 @@ async def get_stock_history(
             low=s.low,
             close=s.close,
             volume=s.volume,
-            change_pct=_daily_change(s, snapshots[i + 1] if i + 1 < len(snapshots) else None),
+            change_pct=archived.get(s.snapshot_date, _daily_change(
+                s, snapshots[i + 1] if i + 1 < len(snapshots) else None)),
             date=s.snapshot_date,
         )
         for i, s in enumerate(snapshots[:limit])

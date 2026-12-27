@@ -18,6 +18,8 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from app.database import get_session
 from app.models.intelligence import MarketPrice
 from app.models.returns import TagDailyReturns, TagWeeklyReturns, WeeklyReturns
+from app.services.market_calendar import trading_session
+from app.services.market_quotes import genuine_snapshot
 from app.models.stock import DailySnapshot, Stock
 from app.models.tag import Tag
 from app.market_clock import market_day
@@ -74,7 +76,7 @@ async def activity_dashboard(session: AsyncSession = Depends(get_session)) -> di
     """Lightweight homepage data. The legacy summary stays available to other clients."""
     alerts_today, recent_alerts = await dashboard_alerts(session)
     activity = await get_activity(session)
-    latest = (await session.exec(select(func.max(DailySnapshot.snapshot_date)))).one()
+    latest = (await session.exec(select(func.max(DailySnapshot.snapshot_date)).where(trading_session(DailySnapshot.snapshot_date)))).one()
     return dict(activity=activity, breakouts=await breakout_report(session),
                 alerts_today=alerts_today, recent_alerts=recent_alerts,
                 last_updated=latest.strftime("%d %b %Y") if latest else None)
@@ -94,7 +96,7 @@ async def get_dashboard(
     """
     # ── Top stocks TODAY (by daily change %) ──────────────────────────
     # Find the most recent snapshot date, then get the top 10 gainers.
-    latest_date_stmt = select(func.max(DailySnapshot.snapshot_date))
+    latest_date_stmt = select(func.max(DailySnapshot.snapshot_date)).where(trading_session(DailySnapshot.snapshot_date))
     latest_date_result = await session.exec(latest_date_stmt)
     latest_date = latest_date_result.one()
 
@@ -222,7 +224,7 @@ async def get_dashboard(
         )
 
     # ── Top sectors TODAY (end-of-day aggregate) ───────────────────────
-    latest_tag_date_stmt = select(func.max(TagDailyReturns.snapshot_date))
+    latest_tag_date_stmt = select(func.max(TagDailyReturns.snapshot_date)).where(trading_session(TagDailyReturns.snapshot_date))
     latest_tag_date_result = await session.exec(latest_tag_date_stmt)
     latest_tag_date = latest_tag_date_result.one()
     top_tags_today: list[DashboardTag] = []
@@ -256,6 +258,7 @@ async def get_dashboard(
             DailySnapshot.stock_id,
             func.max(DailySnapshot.snapshot_date).label("latest_snap"),
         )
+        .where(genuine_snapshot())
         .group_by(DailySnapshot.stock_id)
         .subquery()
     )

@@ -50,6 +50,8 @@ from app.market_clock import market_day
 from app.services.tag_policy import refresh_catalog
 from app.services.history_fetcher import backfill_stocks_in_background
 from app.services.market_calendar import is_trading_day, sync_market_holidays_from_upstox
+from app.services.market_quotes import genuine_snapshot
+from app.services.return_repair import refresh_returns
 from app.services.returns_calculator import ReturnsCalculator
 from app.utils.rate_limiter import RateLimiter
 
@@ -229,10 +231,11 @@ async def soft_delete_inactive_stocks(
     session: AsyncSession,
     threshold_days: int = 21,
     reference_date: date | None = None,
+    *, commit: bool = True,
 ) -> int:
     """Soft-delete stocks that have not appeared in any screener for threshold_days.
 
-    A stock is marked inactive (is_active = False) if its latest DailySnapshot
+    A stock is marked inactive (is_active = False) if its latest screener hit
     is older than (reference_date - threshold_days).
     Historical DailySnapshot and WeeklyReturns records remain intact.
 
@@ -242,11 +245,15 @@ async def soft_delete_inactive_stocks(
     today = reference_date or market_day()
     cutoff_date = today - timedelta(days=threshold_days)
 
-    # Subquery finding max snapshot_date per stock
+    # Imported prices are not evidence of a screener match.
     max_snap_subq = (
         select(
             DailySnapshot.stock_id,
             func.max(DailySnapshot.snapshot_date).label("latest_snap"),
+        )
+        .where(
+            genuine_snapshot(),
+            DailySnapshot.snapshot_date <= today,
         )
         .group_by(DailySnapshot.stock_id)
         .subquery()
@@ -281,7 +288,10 @@ async def soft_delete_inactive_stocks(
             threshold_days,
         )
 
-    await session.commit()
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
     logger.info("Soft-deleted %d inactive stocks", len(inactive_stocks))
     return len(inactive_stocks)
 
@@ -295,13 +305,14 @@ async def refresh_market_closes() -> None:
     days = context_dates(today, get_settings().TIMESFM_MIN_CONTEXT)
     async with async_session_factory() as session:
         report = await repair_prices(session, days, cache=await get_redis())
-        if not any(row["day"] == today and row.get("saved") for row in report):
-            # Other feeds can finish between the screener and this check.
-            await ReturnsCalculator().calculate_daily_tag_returns(session, today)
         logger.info("NSE close coverage repairs: %s", report)
         # Screener snapshots can lack OHLC even when MarketPrice already has a close.
         candles = await repair_ohlc(session, start=today - timedelta(days=7), end=today, apply=True)
         logger.info("NSE candle repairs: %s", candles)
+        # Close repairs also change the next session's baseline and completed weeks.
+        repaired = await refresh_returns(session, min(days), today)
+        await session.commit()
+        logger.info("Rebuilt end-of-day returns: %s", repaired)
 
 
 async def refresh_tag_forecasts() -> None:

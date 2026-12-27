@@ -8,7 +8,7 @@ import math
 
 import httpx
 from redis.exceptions import RedisError
-from sqlalchemy import and_, not_, or_
+from sqlalchemy import and_, func, not_, or_
 from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import select
 
@@ -76,11 +76,16 @@ async def price_gaps(session, days: list[date]) -> dict[date, dict[str, int]]:
     return {day: missing for day, missing in gaps.items() if missing}
 
 
+def archive_insert(rows):
+    # Have the database generate capture time, avoiding naive/aware driver binding.
+    return insert(MarketPrice).values([dict(row, captured_at=func.now()) for row in rows])
+
+
 async def save_closes(session, day: date, rows: list[dict]) -> int:
     if not rows:
         return 0
     p = MarketPrice
-    stmt = insert(p).values(rows)
+    stmt = archive_insert(rows)
     stmt = stmt.on_conflict_do_update(
         index_elements=[p.stock_id, p.price_date],
         set_={k: stmt.excluded[k] for k in ("close", "volume", "change_pct", "source", "captured_at")},

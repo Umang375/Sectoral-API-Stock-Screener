@@ -9,6 +9,7 @@ from app.services.market_calendar import get_anchor_trading_date
 def stock_metrics(snaps: list[DailySnapshot], market_date: date | None, return_2y: float | None):
     """Use newest-first snapshots. Preserve the newest observation for tied anchors."""
     latest_snap = snaps[0]
+    latest_price = latest_snap.close or latest_snap.ltp
     ref_date = latest_snap.snapshot_date
     valid_52w_prices = [
         s.high if s.high is not None else s.ltp for s in snaps
@@ -18,8 +19,8 @@ def stock_metrics(snaps: list[DailySnapshot], market_date: date | None, return_2
     max_price = max(valid_52w_prices) if valid_52w_prices else None
 
     drawdown_52w = (
-        round(((latest_snap.ltp - max_price) / max_price) * 100, 1)
-        if (latest_snap.ltp is not None and max_price and max_price > 0)
+        round(((latest_price - max_price) / max_price) * 100, 1)
+        if (latest_price is not None and max_price and max_price > 0)
         else None
     )
 
@@ -32,15 +33,16 @@ def stock_metrics(snaps: list[DailySnapshot], market_date: date | None, return_2
         if not candidates:
             return None
         target_d = get_anchor_trading_date(ref_date, target_days)
-        return min(candidates, key=lambda s: abs((s.snapshot_date - target_d).days)).ltp
+        anchor = min(candidates, key=lambda s: abs((s.snapshot_date - target_d).days))
+        return anchor.close or anchor.ltp
 
     def calc_ret(past_val: float | None) -> float | None:
-        if latest_snap.ltp is not None and past_val is not None and past_val > 0:
-            return round(((latest_snap.ltp - past_val) / past_val) * 100, 2)
+        if latest_price is not None and past_val is not None and past_val > 0:
+            return round(((latest_price - past_val) / past_val) * 100, 2)
         return None
 
     return {
-        "ltp": latest_snap.ltp,
+        "ltp": latest_price,
         "change_pct": latest_snap.change_pct if ref_date == market_date else None,
         "volume": latest_snap.volume,
         "drawdown_52w": drawdown_52w,

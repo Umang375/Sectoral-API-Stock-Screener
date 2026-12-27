@@ -1,5 +1,6 @@
 from datetime import date, timedelta
 import unittest
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 from app.models.stock import DailySnapshot
@@ -36,100 +37,29 @@ class TestReturnsAndDrawdown(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(parsed_zero_vol.volume, 0)
         self.assertEqual(parsed_zero_vol.change_pct, 1.5)
 
-    async def test_returns_calculator_single_snapshot_not_zero(self):
-        """Single snapshot in a week should use change_pct instead of returning 0.0%."""
-        calc = ReturnsCalculator()
-        mock_session = AsyncMock()
-        mock_session.add = MagicMock()
-
-        week_start = date(2026, 1, 19)
-        week_end = date(2026, 1, 23)
-
-        # Stock IDs returned
-        mock_exec_stocks = MagicMock()
-        mock_exec_stocks.all.return_value = [101]
-
-        # Single snapshot on Friday with +15% move
-        friday_snap = DailySnapshot(
-            id=1,
-            stock_id=101,
-            screener_id=1,
-            ltp=115.0,
-            change_pct=15.0,
-            snapshot_date=date(2026, 1, 23),
-        )
-        mock_exec_snaps = MagicMock()
-        mock_exec_snaps.all.return_value = [friday_snap]
-
-        # No prior snapshot
-        mock_exec_prior = MagicMock()
-        mock_exec_prior.first.return_value = None
-
-        # No existing weekly_returns
-        mock_exec_existing = MagicMock()
-        mock_exec_existing.first.return_value = None
-
-        mock_session.exec.side_effect = [
-            mock_exec_stocks,    # select stock_ids
-            mock_exec_snaps,     # select week_snaps
-            mock_exec_prior,     # select prior_ltp
-            mock_exec_existing,  # select existing WeeklyReturns
+    async def test_single_snapshot_is_not_a_full_week(self):
+        session = AsyncMock()
+        session.add = MagicMock()
+        session.exec.side_effect = [
+            MagicMock(all=lambda: [SimpleNamespace(stock_id=101, snapshot_date=date(2026, 1, 23), price=115)]),
+            MagicMock(all=lambda: []),
         ]
-
-        count = await calc._calculate_stock_returns(mock_session, week_start, week_end)
-        self.assertEqual(count, 1)
-        self.assertEqual(mock_session.add.call_count, 1)
-
-        saved_return: WeeklyReturns = mock_session.add.call_args[0][0]
-        self.assertEqual(saved_return.stock_id, 101)
-        # Should not be 0.0%!
-        self.assertEqual(saved_return.return_pct, 15.0)
-        self.assertEqual(saved_return.close_ltp, 115.0)
-        self.assertEqual(saved_return.open_ltp, 100.0)
+        count = await ReturnsCalculator()._calculate_stock_returns(
+            session, date(2026, 1, 19), date(2026, 1, 23))
+        self.assertEqual(count, 0)
+        session.add.assert_not_called()
 
     async def test_returns_calculator_anchors_to_prior_close(self):
-        """Multi-day week should anchor to prior week's close if available."""
-        calc = ReturnsCalculator()
-        mock_session = AsyncMock()
-        mock_session.add = MagicMock()
-
-        week_start = date(2026, 1, 19)
-        week_end = date(2026, 1, 23)
-
-        mock_exec_stocks = MagicMock()
-        mock_exec_stocks.all.return_value = [102]
-
-        # Monday close 105, Friday close 110
-        mon_snap = DailySnapshot(
-            id=2, stock_id=102, screener_id=1, ltp=105.0, snapshot_date=date(2026, 1, 19)
-        )
-        fri_snap = DailySnapshot(
-            id=3, stock_id=102, screener_id=1, ltp=110.0, snapshot_date=date(2026, 1, 23)
-        )
-        mock_exec_snaps = MagicMock()
-        mock_exec_snaps.all.return_value = [mon_snap, fri_snap]
-
-        # Prior week closed at 100.0
-        mock_exec_prior = MagicMock()
-        mock_exec_prior.first.return_value = 100.0
-
-        mock_exec_existing = MagicMock()
-        mock_exec_existing.first.return_value = None
-
-        mock_session.exec.side_effect = [
-            mock_exec_stocks,
-            mock_exec_snaps,
-            mock_exec_prior,
-            mock_exec_existing,
-        ]
-
-        count = await calc._calculate_stock_returns(mock_session, week_start, week_end)
+        session = AsyncMock()
+        session.add = MagicMock()
+        rows = [SimpleNamespace(stock_id=102, snapshot_date=date(2026, 1, day), price=price)
+                for day, price in [(16, 100), (23, 110)]]
+        session.exec.side_effect = [MagicMock(all=lambda: rows), MagicMock(all=lambda: [])]
+        count = await ReturnsCalculator()._calculate_stock_returns(
+            session, date(2026, 1, 19), date(2026, 1, 23))
         self.assertEqual(count, 1)
-        saved_return: WeeklyReturns = mock_session.add.call_args[0][0]
-        # (110 - 100) / 100 * 100 = 10.0%
-        self.assertEqual(saved_return.return_pct, 10.0)
-        self.assertEqual(saved_return.open_ltp, 100.0)
-        self.assertEqual(saved_return.close_ltp, 110.0)
+        result: WeeklyReturns = session.add.call_args.args[0]
+        self.assertEqual((result.open_ltp, result.close_ltp, result.return_pct), (100, 110, 10))
 
     def test_52w_high_excludes_older_than_365_days(self):
         """Snapshots older than 365 calendar days should never pollute 52W high."""

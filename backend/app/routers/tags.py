@@ -30,7 +30,7 @@ from app.schemas.tag import (
     TagStockDetail,
     TagStockItem,
 )
-from app.services.market_calendar import get_expected_trading_days
+from app.services.market_calendar import get_expected_trading_days, trading_session
 from app.services.stock_metrics import stock_metrics as calculate_stock_metrics
 
 router = APIRouter(prefix="/api/tags", tags=["tags"])
@@ -65,13 +65,13 @@ async def _enrich_tags_with_metrics(
         stock_ret_2y_map[row[1]] = row[4]
         all_stock_ids.add(row[1])
 
-    market_date = (await session.exec(select(func.max(DailySnapshot.snapshot_date)))).one()
+    market_date = (await session.exec(select(func.max(DailySnapshot.snapshot_date)).where(trading_session(DailySnapshot.snapshot_date)))).one()
 
     # 2. Fetch snapshots for constituent stocks
     stock_metrics: dict[int, dict] = {}
     if all_stock_ids:
         snap_stmt = (
-            select(DailySnapshot)
+            select(DailySnapshot).where(trading_session(DailySnapshot.snapshot_date))
             .where(DailySnapshot.stock_id.in_(list(all_stock_ids)))
             .order_by(DailySnapshot.snapshot_date.desc(), DailySnapshot.created_at.desc(), DailySnapshot.id.desc())
         )
@@ -240,6 +240,7 @@ async def get_tag_returns(
             .join(links, links.c.stock_id == DailySnapshot.stock_id)
             .where(
                 links.c.tag_id == tag.id,
+                trading_session(DailySnapshot.snapshot_date),
                 DailySnapshot.snapshot_date >= row.week_start,
                 DailySnapshot.snapshot_date <= row.week_end,
             )
@@ -280,11 +281,11 @@ async def get_tag_stocks(
         .order_by(Stock.symbol)
     )
     stocks_result = await session.exec(stmt)
-    market_date = (await session.exec(select(func.max(DailySnapshot.snapshot_date)))).one()
+    market_date = (await session.exec(select(func.max(DailySnapshot.snapshot_date)).where(trading_session(DailySnapshot.snapshot_date)))).one()
     items: list[TagStockItem] = []
     for stock in stocks_result.all():
         snapshot_result = await session.exec(
-            select(DailySnapshot)
+            select(DailySnapshot).where(trading_session(DailySnapshot.snapshot_date))
             .where(DailySnapshot.stock_id == stock.id)
             .order_by(DailySnapshot.snapshot_date.desc(), DailySnapshot.created_at.desc(), DailySnapshot.id.desc())
             .limit(1)
@@ -294,7 +295,7 @@ async def get_tag_stocks(
             TagStockItem(
                 symbol=stock.symbol,
                 name=stock.name,
-                ltp=latest.ltp if latest else None,
+                ltp=(latest.close or latest.ltp) if latest else None,
                 change_pct=latest.change_pct if latest and latest.snapshot_date == market_date else None,
             )
         )
@@ -316,7 +317,7 @@ async def get_tag_daily_returns(
 
     returns_stmt = (
         select(TagDailyReturns)
-        .where(TagDailyReturns.tag_id == tag.id)
+        .where(TagDailyReturns.tag_id == tag.id, trading_session(TagDailyReturns.snapshot_date))
         .order_by(TagDailyReturns.snapshot_date.desc())
         .limit(limit)
     )

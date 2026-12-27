@@ -19,8 +19,8 @@ WHY manual materialisation instead of Postgres MATERIALIZED VIEW?
 FORMULA:
   return_pct = ((close_ltp - open_ltp) / open_ltp) × 100
 
-  open_ltp  = LTP from the EARLIEST snapshot in the week
-  close_ltp = LTP from the LATEST snapshot in the week
+  open_ltp  = previous trading week closing price
+  close_ltp = final trading session closing price
 """
 
 import logging
@@ -35,8 +35,8 @@ from app.models.returns import TagDailyReturns, TagWeeklyReturns, WeeklyReturns
 from app.models.stock import DailySnapshot
 from app.market_clock import market_day
 from app.services.tag_policy import memberships
-from app.services.market_quotes import daily_quotes
-from app.services.market_calendar import get_expected_trading_days
+from app.services.market_quotes import daily_quotes, session_prices
+from app.services.market_calendar import get_expected_trading_days, get_prior_trading_day, is_trading_day
 
 logger = logging.getLogger(__name__)
 
@@ -98,6 +98,8 @@ class ReturnsCalculator:
         Daily snapshots can exist once per screener, so each stock is first
         de-duplicated before its return is assigned to tags.
         """
+        if not is_trading_day(snapshot_date):
+            return 0
         quotes = daily_quotes([snapshot_date]).subquery()
         links = memberships().c
         tag_stmt = (select(links.tag_id, quotes.c.change_pct)
@@ -112,7 +114,7 @@ class ReturnsCalculator:
         previous = {row.tag_id: row for row in (await session.exec(history)).all()}
         processed = 0
         for tag_id, values in returns_by_tag.items():
-            existing = previous.get(tag_id)
+            existing = previous.pop(tag_id, None)
             payload = {
                 "avg_return_pct": round(mean(values), 4),
                 "median_return_pct": round(median(values), 4),
@@ -134,6 +136,8 @@ class ReturnsCalculator:
                 )
             processed += 1
 
+        for stale in previous.values():
+            await session.delete(stale)
         await session.commit()
         return processed
 
@@ -148,7 +152,7 @@ class ReturnsCalculator:
         existing_dates = set(existing_dates_result.all())
         processed = 0
         for snapshot_date in dates_result.all():
-            if snapshot_date in existing_dates:
+            if not is_trading_day(snapshot_date) or snapshot_date in existing_dates:
                 continue
             processed += await self.calculate_daily_tag_returns(session, snapshot_date)
         return processed
@@ -178,115 +182,31 @@ class ReturnsCalculator:
         week_start: date,
         week_end: date,
     ) -> int:
-        """Compute weekly return for every stock that has snapshots in the range.
+        """Require both exchange endpoints. Do not label a partial move as a full week."""
+        prior = get_prior_trading_day(week_start, inclusive=False)
+        final = get_prior_trading_day(week_end)
+        prices = session_prices([prior, final])
+        by_stock = defaultdict(dict)
+        for row in (await session.exec(prices)).all():
+            if row.price is not None:
+                by_stock[row.stock_id][row.snapshot_date] = row.price
 
-        For each stock:
-        1. Find the earliest snapshot (open_ltp) in the week.
-        2. Find the latest snapshot (close_ltp) in the week.
-        3. return_pct = ((close - open) / open) × 100
-        4. Upsert into weekly_returns table.
-        """
-        # Get all stocks that have at least one snapshot in the date range.
-        stmt = (
-            select(DailySnapshot.stock_id)
-            .where(
-                DailySnapshot.snapshot_date >= week_start,
-                DailySnapshot.snapshot_date <= week_end,
-            )
-            .distinct()
-        )
-        result = await session.exec(stmt)
-        stock_ids = list(result.all())
-
+        history = select(WeeklyReturns).where(WeeklyReturns.week_start == week_start)
+        previous = {row.stock_id: row for row in (await session.exec(history)).all()}
         processed = 0
-        for stock_id in stock_ids:
-            # Snapshots in the week ordered chronologically
-            week_snaps_stmt = (
-                select(DailySnapshot)
-                .where(
-                    DailySnapshot.stock_id == stock_id,
-                    DailySnapshot.snapshot_date >= week_start,
-                    DailySnapshot.snapshot_date <= week_end,
-                )
-                .order_by(DailySnapshot.snapshot_date.asc())
-            )
-            week_snaps_res = await session.exec(week_snaps_stmt)
-            week_snaps = list(week_snaps_res.all())
-
-            if not week_snaps:
+        for stock_id, values in by_stock.items():
+            if final < week_start or prior not in values or final not in values:
                 continue
-
-            open_snap = week_snaps[0]
-            close_snap = week_snaps[-1]
-            close_ltp = close_snap.ltp
-
-            # Determine opening price baseline:
-            # 1. Prior snapshot before this week (e.g. previous Friday close)
-            # 2. If no prior snapshot and open_snap.open is available, use open
-            # 3. If single snapshot and change_pct exists, derive implied prior close
-            # 4. Fallback to open_snap.ltp
-            open_ltp = None
-            return_pct = None
-
-            prior_stmt = (
-                select(DailySnapshot.ltp)
-                .where(
-                    DailySnapshot.stock_id == stock_id,
-                    DailySnapshot.snapshot_date < week_start,
-                )
-                .order_by(DailySnapshot.snapshot_date.desc())
-                .limit(1)
-            )
-            prior_res = await session.exec(prior_stmt)
-            prior_ltp = prior_res.first()
-
-            if prior_ltp is not None and prior_ltp > 0:
-                open_ltp = prior_ltp
-                if close_ltp and close_ltp > 0:
-                    return_pct = round(((close_ltp - open_ltp) / open_ltp) * 100, 4)
-            elif open_snap.open is not None and open_snap.open > 0:
-                open_ltp = open_snap.open
-                if close_ltp and close_ltp > 0:
-                    return_pct = round(((close_ltp - open_ltp) / open_ltp) * 100, 4)
-            elif len(week_snaps) == 1 and open_snap.change_pct is not None:
-                return_pct = round(open_snap.change_pct, 4)
-                if open_snap.change_pct != -100:
-                    implied_open = open_snap.ltp / (1 + (open_snap.change_pct / 100))
-                    open_ltp = round(implied_open, 2)
-                else:
-                    open_ltp = open_snap.ltp
-            else:
-                open_ltp = open_snap.ltp
-                if close_ltp and close_ltp > 0 and open_ltp > 0:
-                    return_pct = round(((close_ltp - open_ltp) / open_ltp) * 100, 4)
-
-            if open_ltp and close_ltp and return_pct is not None:
-                # Upsert: check if we already computed returns for this stock+week.
-                existing_stmt = select(WeeklyReturns).where(
-                    WeeklyReturns.stock_id == stock_id,
-                    WeeklyReturns.week_start == week_start,
-                )
-                existing_result = await session.exec(existing_stmt)
-                existing = existing_result.first()
-
-                if existing:
-                    existing.open_ltp = open_ltp
-                    existing.close_ltp = close_ltp
-                    existing.return_pct = return_pct
-                    session.add(existing)
-                else:
-                    session.add(
-                        WeeklyReturns(
-                            stock_id=stock_id,
-                            open_ltp=open_ltp,
-                            close_ltp=close_ltp,
-                            return_pct=return_pct,
-                            week_start=week_start,
-                            week_end=week_end,
-                        )
-                    )
-                processed += 1
-
+            opening, closing = values[prior], values[final]
+            row = previous.pop(stock_id, None) or WeeklyReturns(stock_id=stock_id, week_start=week_start)
+            row.week_end = week_end
+            row.open_ltp, row.close_ltp = opening, closing
+            row.return_pct = round((closing - opening) / opening * 100, 4)
+            session.add(row)
+            processed += 1
+        for stale in previous.values():
+            await session.delete(stale)
+        await session.flush()
         return processed
 
     # ── Per-tag aggregated returns ───────────────────────────────────────
@@ -328,7 +248,7 @@ class ReturnsCalculator:
             avg_ret = round(mean(return_values), 4)
             med_ret = round(median(return_values), 4)
 
-            existing = previous.get(tag_id)
+            existing = previous.pop(tag_id, None)
             if existing:
                 existing.avg_return_pct = avg_ret
                 existing.median_return_pct = med_ret
@@ -347,6 +267,8 @@ class ReturnsCalculator:
                 )
             processed += 1
 
+        for stale in previous.values():
+            await session.delete(stale)
         return processed
 
     # ── Helpers ──────────────────────────────────────────────────────────
