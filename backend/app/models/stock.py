@@ -23,7 +23,7 @@ WHY UniqueConstraint on (stock_id, screener_id, snapshot_date)?
 from datetime import date, datetime, timezone
 from typing import Any
 
-from sqlalchemy import Column, UniqueConstraint
+from sqlalchemy import Column, DateTime, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
@@ -107,4 +107,8 @@ class DailySnapshot(SQLModel, table=True):
         sa_column=Column(JSONB, nullable=True),
     )
 
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    # Existing daily_snapshots store UTC in PostgreSQL TIMESTAMP WITHOUT TIME ZONE.
+    created_at: datetime = Field(
+        default_factory=lambda: datetime.now(timezone.utc).replace(tzinfo=None),
+        sa_type=DateTime(timezone=False),
+    )

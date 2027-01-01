@@ -5,6 +5,7 @@ from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import AsyncMock, MagicMock
 
 from app.models.intelligence import MarketPrice
+from app.models.stock import DailySnapshot
 from app.services.history_fetcher import complete_imported_weeks
 from app.services.market_calendar import exchange_event, get_prior_trading_day, is_trading_day
 from app.services.returns_calculator import ReturnsCalculator
@@ -27,6 +28,8 @@ class SessionTests(TestCase):
 
     def test_archive_timestamp_matches_postgres(self):
         self.assertTrue(MarketPrice.__table__.c.captured_at.type.timezone)
+        self.assertFalse(DailySnapshot.__table__.c.created_at.type.timezone)
+        self.assertIsNone(DailySnapshot().created_at.tzinfo)
 
     def test_cash_exchange_only(self):
         event = {"holiday_type": "TRADING_HOLIDAY", "closed_exchanges": ["CDS"],
