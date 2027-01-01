@@ -4,7 +4,9 @@ from datetime import date, timedelta
 from sqlalchemy import column, insert, table, text
 from sqlmodel import select
 
-from app.services.market_calendar import is_trading_day
+from app.models.stock import DailySnapshot, Stock
+from app.services.stock_metrics import rolling_two_year
+from app.services.market_calendar import is_trading_day, trading_session, week_boundary
 from app.services.market_quotes import daily_quotes
 from app.services.returns_calculator import ReturnsCalculator
 from app.services.tag_policy import memberships
@@ -83,14 +85,23 @@ async def refresh_returns(session, start: date, end: date, *, weekly=True):
            IS DISTINCT FROM (excluded.avg_return_pct,excluded.median_return_pct,excluded.stock_count,
                              excluded.advancing_count,excluded.declining_count)
     """))).rowcount
+    latest = select(DailySnapshot).distinct(DailySnapshot.stock_id).where(
+        trading_session(DailySnapshot.snapshot_date), DailySnapshot.snapshot_date <= end
+    ).order_by(DailySnapshot.stock_id, DailySnapshot.snapshot_date.desc(),
+               DailySnapshot.created_at.desc(), DailySnapshot.id.desc())
+    rows = {s.stock_id: s for s in (await session.exec(latest)).all()}
+    returns = await rolling_two_year(session, rows)
+    for stock in (await session.exec(select(Stock))).all():
+        stock.return_2y = returns.get(stock.id)
+    stats["two_year"] = len(returns)
     if weekly:
         calculator = ReturnsCalculator()
         monday = start - timedelta(days=start.weekday())
         stats.update(stock_weeks=0, sector_weeks=0)
-        while monday + timedelta(days=4) <= end:
-            friday = monday + timedelta(days=4)
-            stats["stock_weeks"] += await calculator._calculate_stock_returns(session, monday, friday)
-            stats["sector_weeks"] += await calculator._calculate_tag_returns(session, monday, friday)
+        while week_boundary(monday) <= end:
+            boundary = week_boundary(monday)
+            stats["stock_weeks"] += await calculator._calculate_stock_returns(session, monday, boundary)
+            stats["sector_weeks"] += await calculator._calculate_tag_returns(session, monday, boundary)
             await session.flush()
             monday += timedelta(days=7)
     return stats

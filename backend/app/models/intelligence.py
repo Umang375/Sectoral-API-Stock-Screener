@@ -13,7 +13,7 @@ mistaken for a signal and lets us measure predictions without look-ahead bias.
 
 from datetime import date, datetime, timezone
 
-from sqlalchemy import UniqueConstraint
+from sqlalchemy import DateTime, UniqueConstraint
 from sqlmodel import Field, SQLModel
 
 
@@ -37,7 +37,7 @@ class MarketPrice(SQLModel, table=True):
     volume: int | None = Field(default=None)
     change_pct: float | None = Field(default=None)
     source: str = Field(default="yahoo_finance", max_length=50)
-    captured_at: datetime = Field(default_factory=_utc_now)
+    captured_at: datetime = Field(default_factory=_utc_now, sa_type=DateTime(timezone=True))
 
 
 class ScreenerSignal(SQLModel, table=True):

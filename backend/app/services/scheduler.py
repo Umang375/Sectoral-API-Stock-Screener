@@ -49,7 +49,7 @@ from app.services.breakout_alignment import capture_alignment
 from app.market_clock import market_day
 from app.services.tag_policy import refresh_catalog
 from app.services.history_fetcher import backfill_stocks_in_background
-from app.services.market_calendar import is_trading_day, sync_market_holidays_from_upstox
+from app.services.market_calendar import get_anchor_trading_date, is_trading_day, sync_market_holidays_from_upstox
 from app.services.market_quotes import genuine_snapshot
 from app.services.return_repair import refresh_returns
 from app.services.returns_calculator import ReturnsCalculator
@@ -304,7 +304,7 @@ async def refresh_market_closes() -> None:
         return
     days = context_dates(today, get_settings().TIMESFM_MIN_CONTEXT)
     async with async_session_factory() as session:
-        report = await repair_prices(session, days, cache=await get_redis())
+        report = await repair_prices(session, days + [get_anchor_trading_date(today, 730)], cache=await get_redis())
         logger.info("NSE close coverage repairs: %s", report)
         # Screener snapshots can lack OHLC even when MarketPrice already has a close.
         candles = await repair_ohlc(session, start=today - timedelta(days=7), end=today, apply=True)
@@ -361,6 +361,8 @@ async def backfill_derived_returns() -> None:
 async def refresh_candidate_intelligence() -> None:
     """Refresh follow-up prices, observed outcomes, and candidate scores."""
     today = market_day()
+    if not is_trading_day(today):
+        return
     intelligence = CandidateIntelligenceService()
     async with async_session_factory() as session:
         prices = await intelligence.refresh_pending_market_prices(session, as_of_date=today)
@@ -414,10 +416,10 @@ def register_jobs() -> None:
 
     Called once during app startup (lifespan).
     """
-    # Daily screener fetch: Mon-Fri, 6:30 PM IST
+    # Daily screener fetch: exchange sessions, 6:30 PM IST
     scheduler.add_job(
         daily_screener_fetch,
-        CronTrigger(hour=18, minute=30, day_of_week="mon-fri", timezone="Asia/Kolkata"),
+        CronTrigger(hour=18, minute=30, timezone="Asia/Kolkata"),
         id="daily_screener_fetch",
         name="Daily Screener Fetch",
         replace_existing=True,
@@ -425,7 +427,7 @@ def register_jobs() -> None:
 
     scheduler.add_job(
         capture_alignment,
-        CronTrigger(hour="20,22,23", minute=25, day_of_week="mon-fri", timezone="Asia/Kolkata"),
+        CronTrigger(hour="20,22,23", minute=25, timezone="Asia/Kolkata"),
         id="breakout_alignment",
         name="Record signal-day TimesFM tag evidence",
         replace_existing=True,
@@ -434,7 +436,7 @@ def register_jobs() -> None:
 
     scheduler.add_job(
         refresh_breakouts,
-        CronTrigger(hour="20,22", minute=10, day_of_week="mon-fri", timezone="Asia/Kolkata"),
+        CronTrigger(hour="20,22", minute=10, timezone="Asia/Kolkata"),
         id="breakout_comparison",
         name="Breakout comparison and late file retry",
         replace_existing=True,
@@ -443,7 +445,7 @@ def register_jobs() -> None:
 
     scheduler.add_job(
         refresh_market_closes,
-        CronTrigger(hour=19, minute="15,35", day_of_week="mon-fri", timezone="Asia/Kolkata"),
+        CronTrigger(hour=19, minute="15,35", timezone="Asia/Kolkata"),
         id="refresh_market_closes",
         name="NSE close coverage and gap repair",
         replace_existing=True,
@@ -451,7 +453,7 @@ def register_jobs() -> None:
 
     scheduler.add_job(
         refresh_candidate_intelligence,
-        CronTrigger(hour=19, minute=0, day_of_week="mon-fri", timezone="Asia/Kolkata"),
+        CronTrigger(hour=19, minute=0, timezone="Asia/Kolkata"),
         id="refresh_candidate_intelligence",
         name="Candidate Intelligence Refresh",
         replace_existing=True,
@@ -460,7 +462,7 @@ def register_jobs() -> None:
     # Check daily because the last trading day can fall before Friday.
     scheduler.add_job(
         refresh_tag_forecasts,
-        CronTrigger(hour=19, minute=30, day_of_week="mon-fri", timezone="Asia/Kolkata"),
+        CronTrigger(hour=19, minute=30, timezone="Asia/Kolkata"),
         id="refresh_tag_forecasts",
         replace_existing=True,
     )
@@ -482,10 +484,10 @@ def register_jobs() -> None:
         replace_existing=True,
     )
 
-    # Market holidays sync: Jan 1 & Jul 1 at midnight IST
+    # Check for exchange schedule changes before each session.
     scheduler.add_job(
         sync_market_holidays_job,
-        CronTrigger(month="1,7", day=1, hour=0, minute=0, timezone="Asia/Kolkata"),
+        CronTrigger(hour=6, minute=0, timezone="Asia/Kolkata"),
         id="sync_market_holidays",
         name="Sync Market Holidays Calendar",
         replace_existing=True,

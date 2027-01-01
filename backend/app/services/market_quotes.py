@@ -10,11 +10,12 @@ from app.models.stock import DailySnapshot
 from app.services.market_calendar import get_prior_trading_day, is_trading_day, trading_session
 
 NSE_SOURCE = "nse_bhavcopy"
+HISTORY_SOURCES = ("yahoo_finance_backfill", "nse_session_backfill")
 
 
 def genuine_snapshot():
     """Prices loaded solely to complete chart history do not count as screener hits."""
-    return (DailySnapshot.raw_data["source"].as_string().is_distinct_from("yahoo_finance_backfill")
+    return (func.coalesce(DailySnapshot.raw_data["source"].as_string(), "").not_in(HISTORY_SOURCES)
             & trading_session(DailySnapshot.snapshot_date))
 
 

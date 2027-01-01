@@ -36,7 +36,7 @@ from app.schemas.tag import StockReturnsItem
 from app.models.returns import WeeklyReturns
 from app.services.history_fetcher import HistoryFetcher
 from app.services.market_calendar import get_prior_trading_day, trading_session
-from app.services.stock_metrics import stock_metrics
+from app.services.stock_metrics import rolling_two_year, stock_metrics
 from app.services.market_quotes import daily_quotes
 
 router = APIRouter(prefix="/api/stocks", tags=["stocks"])
@@ -99,6 +99,7 @@ async def list_stocks(
 
     market_date = (await session.exec(select(func.max(DailySnapshot.snapshot_date)).where(trading_session(DailySnapshot.snapshot_date)))).one()
     items: list[StockListItem] = []
+    two_year = await rolling_two_year(session, {sid: rows[0] for sid, rows in snaps_by_stock.items()})
     for stock in stocks:
         snaps = snaps_by_stock.get(stock.id, [])
         tags = tags_by_stock.get(stock.id, [])
@@ -115,7 +116,7 @@ async def list_stocks(
             )
             continue
 
-        metrics = stock_metrics(snaps, market_date, stock.return_2y)
+        metrics = stock_metrics(snaps, market_date, two_year.get(stock.id))
         items.append(
             StockListItem(
                 symbol=stock.symbol,

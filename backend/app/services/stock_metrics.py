@@ -2,8 +2,28 @@
 
 from datetime import date
 
+from sqlmodel import select
+
 from app.models.stock import DailySnapshot
+from app.models.intelligence import MarketPrice
 from app.services.market_calendar import get_anchor_trading_date
+
+
+async def rolling_two_year(session, newest):
+    """One batched lookup, keyed to each stock's own latest session."""
+    anchors = {sid: get_anchor_trading_date(row.snapshot_date, 730) for sid, row in newest.items()}
+    if not anchors:
+        return {}
+    p = MarketPrice
+    stmt = select(p.stock_id, p.price_date, p.close).where(
+        p.stock_id.in_(list(anchors)), p.price_date.in_(set(anchors.values())),
+        p.close > 0, p.close < float("inf"))
+    result = {}
+    for sid, day, base in (await session.exec(stmt)).all():
+        latest = newest[sid].close
+        if day == anchors[sid] and latest and 0 < latest < float("inf"):
+            result[sid] = round((latest / base - 1) * 100, 2)
+    return result
 
 
 def stock_metrics(snaps: list[DailySnapshot], market_date: date | None, return_2y: float | None):
@@ -41,6 +61,9 @@ def stock_metrics(snaps: list[DailySnapshot], market_date: date | None, return_2
             return round(((latest_price - past_val) / past_val) * 100, 2)
         return None
 
+    if return_2y is None and (ref_date - snaps[-1].snapshot_date).days >= 730:
+        anchor = get_anchor_trading_date(ref_date, 730)
+        return_2y = calc_ret(next((s.close or s.ltp for s in snaps if s.snapshot_date == anchor), None))
     return {
         "ltp": latest_price,
         "change_pct": latest_snap.change_pct if ref_date == market_date else None,
@@ -51,5 +74,5 @@ def stock_metrics(snaps: list[DailySnapshot], market_date: date | None, return_2
         "ret_3m": calc_ret(get_anchor_ltp(90, 65, 115)),
         "ret_6m": calc_ret(get_anchor_ltp(180, 140, 220)),
         "ret_1y": calc_ret(get_anchor_ltp(365, 300, 420)),
-        "ret_2y": return_2y if return_2y is not None else calc_ret(get_anchor_ltp(730, 650, 800)),
+        "ret_2y": return_2y,
     }

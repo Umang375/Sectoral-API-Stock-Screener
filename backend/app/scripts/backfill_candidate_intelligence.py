@@ -42,7 +42,7 @@ async def run_backfill(*, dry_run: bool = False) -> None:
         for snapshot in snapshots:
             raw_data = snapshot.raw_data or {}
             source = raw_data.get("source") if isinstance(raw_data, dict) else None
-            is_yahoo_backfill = source == "yahoo_finance_backfill"
+            is_yahoo_backfill = source in ("yahoo_finance_backfill", "nse_session_backfill")
 
             if not dry_run:
                 await service.upsert_market_price(

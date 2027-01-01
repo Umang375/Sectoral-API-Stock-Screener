@@ -14,13 +14,42 @@ import httpx
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from app.market_clock import market_day
+from app.market_clock import market_day, market_now
+from app.models.returns import WeeklyReturns
+from app.services.market_calendar import get_anchor_trading_date, get_prior_trading_day, is_trading_day, week_boundary
 from app.database import async_session_factory
 from app.models.intelligence import MarketPrice
 from app.models.screener import Screener
 from app.models.stock import DailySnapshot, Stock
 
 logger = logging.getLogger(__name__)
+
+
+async def complete_imported_weeks(session, stock_id):
+    """Populate the full imported range without touching unrelated stocks."""
+    p = MarketPrice
+    prices = dict((await session.exec(select(p.price_date, p.close).where(
+        p.stock_id == stock_id, p.close > 0, p.close < float("inf")))).all())
+    if not prices:
+        return
+    w = WeeklyReturns
+    previous = {row.week_start: row for row in (await session.exec(
+        select(w).where(w.stock_id == stock_id))).all()}
+    now = market_now()
+    through = now.date() - timedelta(days=int(now.hour < 16))
+    first = min(prices)
+    monday = first - timedelta(days=first.weekday())
+    last = max(prices)
+    while week_boundary(monday) <= through and monday <= last:
+        end = week_boundary(monday)
+        opening = prices.get(get_prior_trading_day(monday, inclusive=False))
+        closing = prices.get(get_prior_trading_day(end))
+        if opening and closing:
+            row = previous.get(monday) or w(stock_id=stock_id, week_start=monday)
+            row.week_end, row.open_ltp, row.close_ltp = end, opening, closing
+            row.return_pct = round((closing - opening) / opening * 100, 4)
+            session.add(row)
+        monday += timedelta(days=7)
 
 
 def apply_ohlc(snapshot: DailySnapshot, point: dict) -> bool:
@@ -113,13 +142,16 @@ class HistoryFetcher:
                             continue
 
                         pt_date = datetime.fromtimestamp(ts, tz=timezone.utc).date()
+                        if vol == 0 or not is_trading_day(pt_date):
+                            continue
                         close_rounded = round(float(close), 2)
                         open_rounded = round(float(op), 2) if op is not None else None
                         high_rounded = round(float(hi), 2) if hi is not None else None
                         low_rounded = round(float(lo), 2) if lo is not None else None
 
                         change_pct: float | None = None
-                        if prev_close and prev_close > 0:
+                        if (prev_close and prev_close > 0 and points[-1]["date"] ==
+                                get_prior_trading_day(pt_date, inclusive=False)):
                             change_pct = round(
                                 ((close_rounded - prev_close) / prev_close) * 100, 2
                             )
@@ -177,19 +209,10 @@ class HistoryFetcher:
             latest_pt = points[-1]
             latest_close = latest_pt.get("close") or latest_pt.get("ltp")
             latest_date = latest_pt["date"]
-            target_2y_date = latest_date - timedelta(days=730)
-
-            # Look for 2Y anchor candidate within [650, 800] days
-            candidates_2y = [
-                p for p in points
-                if p.get("close") and p["close"] > 0
-                and abs((p["date"] - target_2y_date).days) <= 75
-            ]
-            if candidates_2y:
-                closest_2y = min(candidates_2y, key=lambda p: abs((p["date"] - target_2y_date).days))
-                p2y_val = closest_2y["close"]
-                if latest_close and p2y_val and p2y_val > 0:
-                    ret_2y = round(((latest_close - p2y_val) / p2y_val) * 100, 2)
+            target = get_anchor_trading_date(latest_date, 730)
+            base = next((p.get("close") for p in points if p["date"] == target), None)
+            if base and base > 0 and latest_close and latest_close > 0:
+                ret_2y = round((latest_close / base - 1) * 100, 2)
 
         # Update stock's return_2y on master record
         stock_updated = False
@@ -261,7 +284,7 @@ class HistoryFetcher:
                         change_pct=pt.get("change_pct"),
                         snapshot_date=pt["date"],
                         raw_data={"source": "yahoo_finance_backfill"},
-                        created_at=datetime.now(timezone.utc),
+                        created_at=datetime.now(timezone.utc).replace(tzinfo=None),
                     )
                 )
 
@@ -271,6 +294,9 @@ class HistoryFetcher:
             if new_market_prices:
                 session.add_all(new_market_prices)
             if new_snapshots or new_market_prices or updated_count > 0 or stock_updated:
+                if new_market_prices:
+                    await session.flush()
+                    await complete_imported_weeks(session, stock_id)
                 await session.commit()
                 logger.info(
                     "Backfilled %d snapshots, %d market prices, and updated %d snapshots for %s (stock_id=%d, return_2y=%s%%)",

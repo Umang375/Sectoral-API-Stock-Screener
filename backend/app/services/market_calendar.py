@@ -43,6 +43,7 @@ BASELINE_HOLIDAYS_SEED: dict[date, str] = {
     date(2024, 10, 2): "Mahatma Gandhi Jayanti",
     date(2024, 11, 1): "Diwali Laxmi Pujan",
     date(2024, 11, 15): "Gurunanak Jayanti",
+    date(2024, 11, 20): "Maharashtra Assembly Elections",  # NSE/CMTR/64960
     date(2024, 12, 25): "Christmas",
     # 2025
     date(2025, 2, 26): "Mahashivratri",
@@ -55,7 +56,7 @@ BASELINE_HOLIDAYS_SEED: dict[date, str] = {
     date(2025, 8, 15): "Independence Day",
     date(2025, 8, 27): "Ganesh Chaturthi",
     date(2025, 10, 2): "Mahatma Gandhi Jayanti / Dussehra",
-    date(2025, 10, 21): "Diwali Balipratipada",
+    date(2025, 10, 22): "Diwali Balipratipada",
     date(2025, 11, 5): "Prakash Gurpurb",
     date(2025, 12, 25): "Christmas",
     # 2026 (From official Upstox Holiday Master)
@@ -90,24 +91,55 @@ BASELINE_HOLIDAYS_SEED: dict[date, str] = {
 }
 
 
+# NSE CMTR/65729, CMTR/65587, CMTR/72349 and dated equity bhavcopies.
+# Only confirmed live sessions override closures, never mock trading.
+BASELINE_SESSIONS = frozenset({
+    date(2024, 11, 1), date(2025, 2, 1), date(2025, 10, 21), date(2026, 2, 1), date(2026, 11, 8),
+})
+
+
+SPECIAL_SESSIONS = set(BASELINE_SESSIONS)
+
+
+def exchange_event(item: dict) -> str | None:
+    """Use the NSE cash segment, not derivatives or settlement-only notices."""
+    if item.get("holiday_type") not in ("TRADING_HOLIDAY", "SPECIAL_TIMING"):
+        return None
+    closed = item.get("closed_exchanges") or []
+    for window in item.get("open_exchanges") or []:
+        if (isinstance(window, dict) and window.get("exchange") == "NSE"
+                and window.get("start_time") and window.get("end_time")
+                and window["end_time"] > window["start_time"] and "NSE" not in closed):
+            return "SPECIAL_SESSION"
+    if "NSE" in closed and item["holiday_type"] == "TRADING_HOLIDAY":
+        return "TRADING_HOLIDAY"
+    return None
+
+
+def week_boundary(monday: date) -> date:
+    """Keep the nominal Friday label except when trading extends into the weekend."""
+    for offset in (6, 5):
+        day = monday + timedelta(days=offset)
+        if day in SPECIAL_SESSIONS:
+            return day
+    return monday + timedelta(days=4)
+
+
 def trading_holiday_dates():
-    """SQL subquery for filtering historical prices without relying on process cache."""
+    """Persisted closures, subject to the special-session override in trading_session."""
     return select(MarketHoliday.holiday_date).where(MarketHoliday.holiday_type == "TRADING_HOLIDAY")
 
 
 def trading_session(column):
     """Filter weekend and holiday observations before ranking or pagination."""
-    return (extract("dow", column).between(1, 5)) & column.not_in(trading_holiday_dates())
+    return column.in_(sorted(SPECIAL_SESSIONS)) | (
+        extract("dow", column).between(1, 5) & column.not_in(trading_holiday_dates())
+    )
 
 
 def is_trading_day(d: date) -> bool:
-    """Return True if the date is an active Monday-Friday market trading session.
-
-    Returns False for Saturdays, Sundays, and official equity market trading holidays.
-    """
-    if d.weekday() >= 5:  # 5 = Saturday, 6 = Sunday
-        return False
-    return d not in _HOLIDAY_CACHE
+    """Confirmed exchange sessions override the regular weekday calendar."""
+    return d in SPECIAL_SESSIONS or (d.weekday() < 5 and d not in _HOLIDAY_CACHE)
 
 
 def get_expected_trading_days(week_start: date, week_end: date) -> int:
@@ -149,7 +181,7 @@ def get_anchor_trading_date(ref_date: date, target_calendar_days: int) -> date:
     return get_prior_trading_day(target, inclusive=True)
 
 
-async def seed_baseline_holidays(session: AsyncSession) -> int:
+async def seed_baseline_holidays(session: AsyncSession, *, commit=True) -> int:
     """Add missing dates on upgrades without replacing existing exchange records."""
     rows = [
         dict(holiday_date=day, description=name, holiday_type="TRADING_HOLIDAY",
@@ -160,13 +192,13 @@ async def seed_baseline_holidays(session: AsyncSession) -> int:
         index_elements=[MarketHoliday.holiday_date]
     ).returning(MarketHoliday.id)
     added = len((await session.execute(stmt)).scalars().all())
-    await session.commit()
+    if commit:
+        await session.commit()
     return added
 
 
 async def load_market_calendar_cache(session: AsyncSession, *, seed=True) -> int:
     """Load all trading holidays from database into in-memory set for O(1) checks."""
-    global _HOLIDAY_CACHE
 
     if seed:
         await seed_baseline_holidays(session)
@@ -175,10 +207,12 @@ async def load_market_calendar_cache(session: AsyncSession, *, seed=True) -> int
     res = await session.exec(stmt)
     dates = set(res.all())
 
-    if dates:
-        _HOLIDAY_CACHE = dates
-    else:
-        _HOLIDAY_CACHE = set(BASELINE_HOLIDAYS_SEED.keys())
+    sessions = await session.exec(select(MarketHoliday.holiday_date).where(
+        MarketHoliday.holiday_type == "SPECIAL_SESSION"))
+    SPECIAL_SESSIONS.clear()
+    SPECIAL_SESSIONS.update(BASELINE_SESSIONS, sessions.all())
+    _HOLIDAY_CACHE.clear()
+    _HOLIDAY_CACHE.update(dates or BASELINE_HOLIDAYS_SEED)
 
     logger.debug("Market calendar cache loaded with %d trading holidays", len(_HOLIDAY_CACHE))
     return len(_HOLIDAY_CACHE)
@@ -188,8 +222,7 @@ async def sync_market_holidays_from_upstox(session: AsyncSession) -> dict[str, A
     """Fetch official holiday calendar from Upstox API and upsert into database.
 
     Filter rules:
-    - holiday_type must be "TRADING_HOLIDAY" (skips settlement-only & special sessions)
-    - closed_exchanges must include "NSE" or "BSE"
+    Include NSE cash-market closures and explicit trading windows.
     """
     logger.info("Syncing market holidays from Upstox API: %s", UPSTOX_HOLIDAYS_URL)
     new_count = 0
@@ -203,17 +236,10 @@ async def sync_market_holidays_from_upstox(session: AsyncSession) -> dict[str, A
 
         data = payload.get("data", [])
         for item in data:
-            holiday_type = item.get("holiday_type")
-            closed_exchanges = item.get("closed_exchanges", [])
-
-            # Filter strictly for equity TRADING_HOLIDAY on NSE or BSE
-            if holiday_type != "TRADING_HOLIDAY":
+            holiday_type = exchange_event(item)
+            if not holiday_type:
                 continue
-
-            has_equity_exchange = any(exc in closed_exchanges for exc in ("NSE", "BSE"))
-            if not has_equity_exchange:
-                continue
-
+            closed_exchanges = item.get("closed_exchanges") or []
             date_str = item.get("date")
             if not date_str:
                 continue
@@ -226,7 +252,9 @@ async def sync_market_holidays_from_upstox(session: AsyncSession) -> dict[str, A
             existing = (await session.exec(stmt)).first()
 
             if existing:
-                if existing.description != desc or existing.closed_exchanges != closed_str:
+                if (existing.description != desc or existing.closed_exchanges != closed_str
+                        or existing.holiday_type != holiday_type):
+                    existing.holiday_type = holiday_type
                     existing.description = desc
                     existing.closed_exchanges = closed_str
                     session.add(existing)
@@ -254,6 +282,7 @@ async def sync_market_holidays_from_upstox(session: AsyncSession) -> dict[str, A
 
     except Exception as e:
         logger.warning("Could not sync holidays from Upstox API: %s. Relying on cached DB/seed.", e)
+        await session.rollback()
         await load_market_calendar_cache(session)
         return {"status": "error", "error": str(e)}
 

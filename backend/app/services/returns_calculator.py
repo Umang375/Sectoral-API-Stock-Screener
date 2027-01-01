@@ -35,6 +35,7 @@ from app.models.returns import TagDailyReturns, TagWeeklyReturns, WeeklyReturns
 from app.models.stock import DailySnapshot
 from app.market_clock import market_day
 from app.services.tag_policy import memberships
+from app.services.market_calendar import week_boundary
 from app.services.market_quotes import daily_quotes, session_prices
 from app.services.market_calendar import get_expected_trading_days, get_prior_trading_day, is_trading_day
 
@@ -167,8 +168,8 @@ class ReturnsCalculator:
         reference = target_date or market_day()
         total = 0
         for offset in range(weeks, 0, -1):
-            week_end = self._get_last_trading_week(reference)[1] - timedelta(days=7 * (offset - 1))
-            week_start = week_end - timedelta(days=4)
+            week_start = self._get_last_trading_week(reference)[0] - timedelta(days=7 * (offset - 1))
+            week_end = week_boundary(week_start)
             total += await self._calculate_stock_returns(session, week_start, week_end)
             await self._calculate_tag_returns(session, week_start, week_end)
             await session.commit()
@@ -250,6 +251,7 @@ class ReturnsCalculator:
 
             existing = previous.pop(tag_id, None)
             if existing:
+                existing.week_end = week_end
                 existing.avg_return_pct = avg_ret
                 existing.median_return_pct = med_ret
                 existing.stock_count = len(return_values)
@@ -275,19 +277,8 @@ class ReturnsCalculator:
 
     @staticmethod
     def _get_last_trading_week(reference: date) -> tuple[date, date]:
-        """Get the Monday-to-Friday range of the most recent complete trading week.
-
-        If called on Monday, returns last week's Mon-Fri.
-        If called on Wednesday, also returns last week's Mon-Fri
-        (we only compute complete weeks).
-        """
-        # Find last Friday (or today if it is Friday).
-        days_since_friday = (reference.weekday() - 4) % 7
-        if days_since_friday == 0 and reference.weekday() != 4:
-            days_since_friday = 7
-        week_end = reference - timedelta(days=days_since_friday)
-
-        # Monday of that same week.
-        week_start = week_end - timedelta(days=4)
-
-        return week_start, week_end
+        """Return the latest completed exchange week, including special sessions."""
+        monday = reference - timedelta(days=reference.weekday())
+        if week_boundary(monday) > reference:
+            monday -= timedelta(days=7)
+        return monday, week_boundary(monday)

@@ -31,7 +31,7 @@ from app.schemas.tag import (
     TagStockItem,
 )
 from app.services.market_calendar import get_expected_trading_days, trading_session
-from app.services.stock_metrics import stock_metrics as calculate_stock_metrics
+from app.services.stock_metrics import rolling_two_year, stock_metrics as calculate_stock_metrics
 
 router = APIRouter(prefix="/api/tags", tags=["tags"])
 
@@ -49,7 +49,7 @@ async def _enrich_tags_with_metrics(
     # 1. Fetch stock mappings for these tags
     links = memberships().c
     stock_tag_stmt = (
-        select(links.tag_id, Stock.id, Stock.symbol, Stock.name, Stock.return_2y)
+        select(links.tag_id, Stock.id, Stock.symbol, Stock.name)
         .join(Stock, Stock.id == links.stock_id)
         .where(links.tag_id.in_(tag_ids), Stock.is_active.is_(True))
         .order_by(Stock.symbol)
@@ -58,11 +58,9 @@ async def _enrich_tags_with_metrics(
     stock_tag_rows = stock_tag_result.all()
 
     tag_stocks_map: dict[int, list[tuple[int, str, str]]] = defaultdict(list)
-    stock_ret_2y_map: dict[int, float | None] = {}
     all_stock_ids = set()
     for row in stock_tag_rows:
         tag_stocks_map[row[0]].append((row[1], row[2], row[3]))
-        stock_ret_2y_map[row[1]] = row[4]
         all_stock_ids.add(row[1])
 
     market_date = (await session.exec(select(func.max(DailySnapshot.snapshot_date)).where(trading_session(DailySnapshot.snapshot_date)))).one()
@@ -82,6 +80,7 @@ async def _enrich_tags_with_metrics(
         for s in all_snaps:
             snaps_by_stock[s.stock_id].append(s)
 
+        stock_ret_2y_map = await rolling_two_year(session, {sid: rows[0] for sid, rows in snaps_by_stock.items()})
         for stock_id, snaps in snaps_by_stock.items():
             if not snaps:
                 continue

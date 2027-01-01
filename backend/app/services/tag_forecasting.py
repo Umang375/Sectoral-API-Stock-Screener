@@ -18,7 +18,7 @@ from app.models.stock import DailySnapshot
 from app.models.tag import Tag
 from app.services.forecasting import ForecastProvider, get_forecast_provider, predict_batch
 from app.services.market_calendar import covers_forecast_weeks, get_prior_trading_day, is_trading_day
-from app.services.market_quotes import NSE_SOURCE, daily_quotes, valid_price
+from app.services.market_quotes import HISTORY_SOURCES, NSE_SOURCE, daily_quotes, valid_price
 from app.services.tag_policy import PLACEHOLDERS, active_counts, memberships
 
 PREOPEN = time(9)
@@ -28,7 +28,7 @@ MAX_TAGS = 2000
 
 def trading_week(day: date) -> list[date]:
     monday = day - timedelta(days=day.weekday())
-    days = [monday + timedelta(days=i) for i in range(5)]
+    days = [monday + timedelta(days=i) for i in range(7)]
     return [d for d in days if is_trading_day(d)]
 
 
@@ -86,7 +86,7 @@ def closing_quote(day: date):
     # A validated exchange file can confirm the close even if the screener failed.
     return select(s.id).where(
         s.snapshot_date == day, *valid_price(s.ltp, s.change_pct),
-        func.coalesce(s.raw_data["source"].as_string(), "") != "yahoo_finance_backfill",
+        func.coalesce(s.raw_data["source"].as_string(), "").not_in(HISTORY_SOURCES),
     ).union_all(select(p.id).where(
         p.price_date == day, p.source == NSE_SOURCE, *valid_price(p.close, p.change_pct),
     )).limit(1)

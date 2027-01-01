@@ -1,6 +1,7 @@
 """Run python -m scripts.rebuild_returns [--apply] from backend. Preview rolls back."""
 import argparse
 import asyncio
+from pathlib import Path
 from datetime import timedelta
 
 import httpx
@@ -70,7 +71,7 @@ async def fill_missing_prices(session, end):
     gaps = await session.execute(text("""
         WITH bounds AS (
             SELECT stock_id, min(snapshot_date) AS first_day, max(snapshot_date) AS last_day
-            FROM daily_snapshots WHERE raw_data->>'source' IS DISTINCT FROM 'yahoo_finance_backfill'
+            FROM daily_snapshots WHERE coalesce(raw_data->>'source','') NOT IN ('yahoo_finance_backfill','nse_session_backfill')
             GROUP BY stock_id
         )
         SELECT d::date, s.symbol, s.id FROM bounds b JOIN stocks s ON s.id=b.stock_id
@@ -103,15 +104,21 @@ async def fill_missing_prices(session, end):
     return added
 
 
-async def main(apply, fill_gaps):
+async def main(apply, fill_gaps, archive_dir=None):
     engine.echo = False
     async with async_session_factory() as session:
         async with session.begin():
             await session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
             await session.execute(text("SET LOCAL lock_timeout = '8s'"))
+            if archive_dir:
+                from app.services.market_calendar import seed_baseline_holidays
+                await seed_baseline_holidays(session, commit=False)
             await load_market_calendar_cache(session, seed=False)
             now = market_now()
             end = now.date() if now.hour >= 16 else now.date() - timedelta(days=1)
+            if archive_dir:
+                from scripts.session_repair import repair_sessions
+                print("Session corrections:", await repair_sessions(session, archive_dir), flush=True)
             if fill_gaps:
                 print("Aligned candles:", await align_archive_candles(session), flush=True)
                 print("NSE prices added:", await fill_missing_prices(session, end), flush=True)
@@ -137,5 +144,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--fill-gaps", action="store_true")
+    parser.add_argument("--archive-dir", type=Path, help="Reviewed NSE files named YYYY-MM-DD.csv")
     args = parser.parse_args()
-    asyncio.run(main(args.apply, args.fill_gaps))
+    asyncio.run(main(args.apply, args.fill_gaps, args.archive_dir))
